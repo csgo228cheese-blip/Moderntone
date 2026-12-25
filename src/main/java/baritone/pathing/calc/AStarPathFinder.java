@@ -31,6 +31,7 @@ import baritone.utils.pathing.Favoring;
 import baritone.utils.pathing.MutableMoveResult;
 
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * The actual A* pathfinding
@@ -65,6 +66,8 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
         MutableMoveResult res = new MutableMoveResult();
         BetterWorldBorder worldBorder = new BetterWorldBorder(calcContext.world.getWorldBorder());
         long startTime = System.currentTimeMillis();
+        RoutePreference preference = new RoutePreference(ThreadLocalRandom.current().nextLong(),
+                Baritone.settings().routeVariation.value, Baritone.settings().routeTurnCost.value);
         boolean slowPath = Baritone.settings().slowPath.value;
         if (slowPath) {
             logDebug("slowPath is on, path timeout will be " + Baritone.settings().slowPathTimeoutMS.value + "ms instead of " + primaryTimeout + "ms");
@@ -161,6 +164,12 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
                 if (isFavoring) {
                     // see issue #18
                     actionCost *= favoring.calculate(hashCode);
+                }
+                actionCost *= preference.factor(hashCode);
+                PathNode previous = currentNode.previous;
+                if (previous != null) {
+                    actionCost += preference.bend(currentNode.x - previous.x, currentNode.z - previous.z,
+                            res.x - currentNode.x, res.z - currentNode.z);
                 }
                 PathNode neighbor = getNodeAtPosition(res.x, res.y, res.z, hashCode);
                 double tentativeCost = currentNode.cost + actionCost;

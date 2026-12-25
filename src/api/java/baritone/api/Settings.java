@@ -398,7 +398,7 @@ public final class Settings {
     /**
      * How many degrees to randomize the yaw every tick. Set to 0 to disable
      */
-    public final Setting<Double> randomLooking113 = new Setting<>(2d);
+    public final Setting<Double> randomLooking113 = new Setting<>(0d);
 
     /**
      * Block reach distance
@@ -414,7 +414,7 @@ public final class Settings {
     /**
      * How many degrees to randomize the pitch and yaw every tick. Set to 0 to disable
      */
-    public final Setting<Double> randomLooking = new Setting<>(0.01d);
+    public final Setting<Double> randomLooking = new Setting<>(0d);
 
     /**
      * This is the big A* setting.
@@ -752,10 +752,19 @@ public final class Settings {
      */
     public final Setting<Boolean> fadePath = new Setting<>(false);
 
+    /** Maximum turn per axis in degrees per tick. */
+    public final Setting<Double> smoothTurnLimit = new Setting<>(24d);
+
+    /** Fractional route cost variation per destination. */
+    public final Setting<Double> routeVariation = new Setting<>(0.035d);
+
+    /** Cost in ticks for a right angle bend. */
+    public final Setting<Double> routeTurnCost = new Setting<>(0.45d);
+
     /**
      * Move without having to force the client-sided rotations
      */
-    public final Setting<Boolean> freeLook = new Setting<>(true);
+    public final Setting<Boolean> freeLook = new Setting<>(false);
 
     /**
      * Break and place blocks without having to force the client-sided rotations. Requires {@link #freeLook}.
@@ -768,17 +777,17 @@ public final class Settings {
     public final Setting<Boolean> elytraFreeLook = new Setting<>(true);
 
     /**
-     * Forces the client-sided yaw rotation to an average of the last {@link #smoothLookTicks} of server-sided rotations.
+     * Ease ground yaw and pitch over several ticks and interpolate the camera between ticks.
      */
-    public final Setting<Boolean> smoothLook = new Setting<>(false);
+    public final Setting<Boolean> smoothLook = new Setting<>(true);
 
     /**
-     * Same as {@link #smoothLook} but for elytra flying.
+     * Use a moving average for client-side elytra rotation.
      */
     public final Setting<Boolean> elytraSmoothLook = new Setting<>(false);
 
     /**
-     * The number of ticks to average across for {@link #smoothLook};
+     * Ground response time or elytra averaging window in ticks.
      */
     public final Setting<Integer> smoothLookTicks = new Setting<>(5);
 

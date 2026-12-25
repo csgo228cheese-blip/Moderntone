@@ -23,6 +23,7 @@ import baritone.api.behavior.ILookBehavior;
 import baritone.api.behavior.look.IAimProcessor;
 import baritone.api.behavior.look.ITickableAimProcessor;
 import baritone.api.event.events.*;
+import baritone.api.event.events.type.EventState;
 import baritone.api.utils.IPlayerContext;
 import baritone.api.utils.Rotation;
 import baritone.behavior.look.ForkableRandom;
@@ -52,6 +53,15 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     private Rotation prevRotation;
 
     private final AimProcessor processor;
+    private final SmoothTurn turn = new SmoothTurn();
+
+    public float yawRemaining(float partial) {
+        return turn.yawRemaining(partial);
+    }
+
+    public float pitchRemaining(float partial) {
+        return turn.pitchRemaining(partial);
+    }
 
     private final Deque<Float> smoothYawBuffer;
     private final Deque<Float> smoothPitchBuffer;
@@ -83,6 +93,9 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     @Override
     public void onPlayerUpdate(PlayerUpdateEvent event) {
 
+        if (event.getState() == EventState.PRE && !smoothGround()) {
+            turn.reset();
+        }
         if (this.target == null) {
             return;
         }
@@ -95,7 +108,11 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
                 }
 
                 this.prevRotation = new Rotation(ctx.player().getYRot(), ctx.player().getXRot());
-                final Rotation actual = this.processor.peekRotation(this.target.rotation);
+                Rotation actual = this.processor.peekRotation(this.target.rotation);
+                if (smoothGround()) {
+                    actual = turn.step(prevRotation, actual, Baritone.settings().smoothLookTicks.value,
+                            Baritone.settings().smoothTurnLimit.value);
+                }
                 ctx.player().setYRot(actual.getYaw());
                 ctx.player().setXRot(actual.getPitch());
                 break;
@@ -103,25 +120,25 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
             case POST: {
                 // Reset the player's rotations back to their original values
                 if (this.prevRotation != null) {
-                    this.smoothYawBuffer.addLast(this.target.rotation.getYaw());
-                    while (this.smoothYawBuffer.size() > Baritone.settings().smoothLookTicks.value) {
-                        this.smoothYawBuffer.removeFirst();
-                    }
-                    this.smoothPitchBuffer.addLast(this.target.rotation.getPitch());
-                    while (this.smoothPitchBuffer.size() > Baritone.settings().smoothLookTicks.value) {
-                        this.smoothPitchBuffer.removeFirst();
-                    }
                     if (this.target.mode == Target.Mode.SERVER) {
                         ctx.player().setYRot(this.prevRotation.getYaw());
                         ctx.player().setXRot(this.prevRotation.getPitch());
-                    } else if (ctx.player().isFallFlying() ? Baritone.settings().elytraSmoothLook.value : Baritone.settings().smoothLook.value) {
-                        ctx.player().setYRot((float) this.smoothYawBuffer.stream().mapToDouble(d -> d).average().orElse(this.prevRotation.getYaw()));
-                        if (ctx.player().isFallFlying()) {
-                            ctx.player().setXRot((float) this.smoothPitchBuffer.stream().mapToDouble(d -> d).average().orElse(this.prevRotation.getPitch()));
-                        }
                     }
-                    //ctx.player().xRotO = prevRotation.getPitch();
-                    //ctx.player().yRotO = prevRotation.getYaw();
+                    if (this.target.mode == Target.Mode.CLIENT && ctx.player().isFallFlying()
+                            && Baritone.settings().elytraSmoothLook.value) {
+                        int size = Math.clamp(Baritone.settings().smoothLookTicks.value, 1, 100);
+                        smoothYawBuffer.addLast(this.target.rotation.getYaw());
+                        smoothPitchBuffer.addLast(this.target.rotation.getPitch());
+                        while (smoothYawBuffer.size() > size) {
+                            smoothYawBuffer.removeFirst();
+                            smoothPitchBuffer.removeFirst();
+                        }
+                        ctx.player().setYRot((float) smoothYawBuffer.stream().mapToDouble(d -> d).average().orElseThrow());
+                        ctx.player().setXRot((float) smoothPitchBuffer.stream().mapToDouble(d -> d).average().orElseThrow());
+                    } else {
+                        smoothYawBuffer.clear();
+                        smoothPitchBuffer.clear();
+                    }
                     this.prevRotation = null;
                 }
                 // The target is done being used for this game tick, so it can be invalidated
@@ -147,8 +164,17 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
 
     @Override
     public void onWorldEvent(WorldEvent event) {
+        turn.reset();
+        prevRotation = null;
+        smoothYawBuffer.clear();
+        smoothPitchBuffer.clear();
         this.serverRotation = null;
         this.target = null;
+    }
+
+    private boolean smoothGround() {
+        return target != null && target.mode == Target.Mode.CLIENT && Baritone.settings().smoothLook.value
+                && !ctx.player().isFallFlying() && !ctx.player().isPassenger();
     }
 
     public void pig() {

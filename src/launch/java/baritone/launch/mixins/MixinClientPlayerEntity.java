@@ -22,6 +22,7 @@ import baritone.api.IBaritone;
 import baritone.api.event.events.PlayerUpdateEvent;
 import baritone.api.event.events.SprintStateEvent;
 import baritone.api.event.events.type.EventState;
+import baritone.api.utils.Rotation;
 import baritone.behavior.LookBehavior;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Abilities;
@@ -33,6 +34,7 @@ import org.spongepowered.asm.mixin.injection.Group;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -44,6 +46,26 @@ import java.lang.invoke.MethodType;
  */
 @Mixin(LocalPlayer.class)
 public class MixinClientPlayerEntity {
+    @Unique
+    private LookBehavior moderntone$look() {
+        IBaritone instance = BaritoneAPI.getProvider().getBaritoneForPlayer((LocalPlayer) (Object) this);
+        return instance == null ? null : (LookBehavior) instance.getLookBehavior();
+    }
+
+    @Inject(method = "getViewYRot", at = @At("RETURN"), cancellable = true)
+    private void moderntone$yaw(float partial, CallbackInfoReturnable<Float> cir) {
+        if (partial >= 1) return;
+        LookBehavior look = moderntone$look();
+        if (look != null) cir.setReturnValue(cir.getReturnValueF() - look.yawRemaining(partial));
+    }
+
+    @Inject(method = "getViewXRot", at = @At("RETURN"), cancellable = true)
+    private void moderntone$pitch(float partial, CallbackInfoReturnable<Float> cir) {
+        if (partial >= 1) return;
+        LookBehavior look = moderntone$look();
+        if (look != null) cir.setReturnValue(Rotation.clampPitch(cir.getReturnValueF() - look.pitchRemaining(partial)));
+    }
+
     @Unique
     private static final MethodHandle MAY_FLY = baritone$resolveMayFly();
 

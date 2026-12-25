@@ -3,8 +3,8 @@
   "id": "baritone-meteor",
   "version": "${version}",
 
-  "name": "Baritone",
-  "description": "Google Maps for Blockgame",
+  "name": "Moderntone",
+  "description": "Baritone fork with smooth steering and variable routes",
   "authors": [
     "leijurv", "Brady"
   ],

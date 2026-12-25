@@ -30,6 +30,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 
 public abstract class Movement implements IMovement, MovementHelper {
 
@@ -171,15 +173,15 @@ public abstract class Movement implements IMovement, MovementHelper {
                     }
                     return false;
                 }
-                //get rekt minecraft
-                //i'm doing it anyway
-                //i dont care if theres snow in the way!!!!!!!
-                //you dont own me!!!!
-                state.setTarget(new MovementState.MovementTarget(RotationUtils.calcRotationFromVec3d(ctx.playerHead(),
-                        VecUtils.getBlockPosCenter(blockPos), ctx.playerRotations()), true)
-                );
-                // don't check selectedblock on this one, this is a fallback when we can't see any face directly, it's intended to be breaking the "incorrect" block
-                state.setInput(Input.CLICK_LEFT, true);
+                // A failed reachability check may mean that snow or another block obscures the goal.
+                // While turning, only mine the obstruction on the intended ray.
+                Rotation toward = RotationUtils.calcRotationFromVec3d(ctx.playerHead(),
+                        VecUtils.getBlockPosCenter(blockPos), ctx.playerRotations());
+                state.setTarget(new MovementState.MovementTarget(toward, true));
+                HitResult obstruction = RayTraceUtils.rayTraceTowards(ctx.player(), toward,
+                        ctx.playerController().getBlockReachDistance());
+                state.setInput(Input.CLICK_LEFT, obstruction instanceof BlockHitResult hit
+                        && hit.getType() == HitResult.Type.BLOCK && ctx.isLookingAt(hit.getBlockPos()));
                 return false;
             }
         }
