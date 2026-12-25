@@ -36,6 +36,7 @@ import baritone.pathing.path.PathExecutor;
 import baritone.utils.PathRenderer;
 import baritone.utils.PathingCommandContext;
 import baritone.utils.pathing.Favoring;
+import baritone.utils.pathing.StepMemory;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -47,6 +48,17 @@ import java.util.Optional;
 import java.util.concurrent.LinkedBlockingQueue;
 
 public final class PathingBehavior extends Behavior implements IPathingBehavior, Helper {
+
+    private final StepMemory stepMemory = new StepMemory();
+
+    public StepMemory stepMemory() {
+        return stepMemory;
+    }
+
+    @Override
+    public void onWorldEvent(WorldEvent event) {
+        stepMemory.clear();
+    }
 
     private PathExecutor current;
     private PathExecutor next;
@@ -102,6 +114,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
             return;
         }
 
+        stepMemory.advance();
         expectedSegmentStart = pathStart();
         baritone.getPathingControlManager().preTick();
         tickPath();
@@ -572,7 +585,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
         if (feet.getY() == realStart.getY() && Math.abs(sub.getX()) <= 1 && Math.abs(sub.getZ()) <= 1) {
             realStart = feet;
         }
-        return new AStarPathFinder(realStart, start.getX(), start.getY(), start.getZ(), transformed, favoring, context);
+        return new AStarPathFinder(realStart, start.getX(), start.getY(), start.getZ(), transformed, favoring, context, stepMemory.snapshot());
 
     }
 

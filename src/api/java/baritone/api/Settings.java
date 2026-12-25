@@ -752,6 +752,9 @@ public final class Settings {
      */
     public final Setting<Boolean> fadePath = new Setting<>(false);
 
+    /** Anticipate ordinary flat turns on an open floor and slow down at right angles. */
+    public final Setting<Boolean> anticipateTurns = new Setting<>(true);
+
     /** Maximum turn per axis in degrees per tick. */
     public final Setting<Double> smoothTurnLimit = new Setting<>(24d);
 

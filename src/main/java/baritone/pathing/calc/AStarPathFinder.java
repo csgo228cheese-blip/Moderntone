@@ -28,6 +28,8 @@ import baritone.pathing.movement.CalculationContext;
 import baritone.pathing.movement.Moves;
 import baritone.utils.pathing.BetterWorldBorder;
 import baritone.utils.pathing.Favoring;
+import baritone.utils.pathing.StepMemory;
+import net.minecraft.core.BlockPos;
 import baritone.utils.pathing.MutableMoveResult;
 
 import java.util.Optional;
@@ -40,11 +42,18 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public final class AStarPathFinder extends AbstractNodeCostSearch {
 
+    private final StepMemory.Snapshot memory;
     private final Favoring favoring;
     private final CalculationContext calcContext;
 
     public AStarPathFinder(BetterBlockPos realStart, int startX, int startY, int startZ, Goal goal, Favoring favoring, CalculationContext context) {
+        this(realStart, startX, startY, startZ, goal, favoring, context, new StepMemory.Snapshot());
+    }
+
+    public AStarPathFinder(BetterBlockPos realStart, int startX, int startY, int startZ, Goal goal,
+                           Favoring favoring, CalculationContext context, StepMemory.Snapshot memory) {
         super(realStart, startX, startY, startZ, goal, context);
+        this.memory = memory;
         this.favoring = favoring;
         this.calcContext = context;
     }
@@ -82,6 +91,7 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
         int timeCheckInterval = 1 << 6;
         int pathingMaxChunkBorderFetch = Baritone.settings().pathingMaxChunkBorderFetch.value; // grab all settings beforehand so that changing settings during pathing doesn't cause a crash or unpredictable behavior
         double minimumImprovement = Baritone.settings().minimumImprovementRepropagation.value ? MIN_IMPROVEMENT : 0;
+        boolean hasFailures = !memory.isEmpty();
         Moves[] allMoves = Moves.values();
         while (!openSet.isEmpty() && numEmptyChunk < pathingMaxChunkBorderFetch && !cancelRequested) {
             if ((numNodes & (timeCheckInterval - 1)) == 0) { // only call this once every 64 nodes (about half a millisecond)
@@ -170,6 +180,10 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
                 if (previous != null) {
                     actionCost += preference.bend(currentNode.x - previous.x, currentNode.z - previous.z,
                             res.x - currentNode.x, res.z - currentNode.z);
+                }
+                if (hasFailures) {
+                    actionCost += memory.penalty(BlockPos.asLong(currentNode.x, currentNode.y, currentNode.z),
+                            BlockPos.asLong(res.x, res.y, res.z));
                 }
                 PathNode neighbor = getNodeAtPosition(res.x, res.y, res.z, hashCode);
                 double tentativeCost = currentNode.cost + actionCost;

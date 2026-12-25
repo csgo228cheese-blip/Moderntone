@@ -27,6 +27,7 @@ import baritone.api.utils.VecUtils;
 import baritone.api.utils.input.Input;
 import baritone.pathing.movement.CalculationContext;
 import baritone.pathing.movement.Movement;
+import baritone.pathing.movement.CornerSteering;
 import baritone.pathing.movement.MovementHelper;
 import baritone.pathing.movement.MovementState;
 import baritone.utils.BlockStateInterface;
@@ -282,7 +283,11 @@ public class MovementTraverse extends Movement {
                     return state.setStatus(MovementStatus.UNREACHABLE);
                 }
             }
-            MovementHelper.moveTowards(ctx, state, against);
+            if (wasTheBridgeBlockAlwaysThere && !ladder) {
+                CornerSteering.walk(this, state);
+            } else {
+                MovementHelper.moveTowards(ctx, state, against);
+            }
             return state;
         } else {
             wasTheBridgeBlockAlwaysThere = false;

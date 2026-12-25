@@ -75,6 +75,16 @@ public class PathExecutor implements IPathExecutor, Helper {
     private final IPlayerContext ctx;
 
     private boolean sprintNextTick;
+    private IMovement detour;
+    private final CollisionWatch collision = new CollisionWatch();
+
+    public boolean requestDetour() {
+        if (pathPosition >= path.movements().size() || !behavior.isSafeToCancel()) return false;
+        IMovement move = path.movements().get(pathPosition);
+        if (!move.safeToCancel() || !ctx.player().onGround()) return false;
+        detour = move;
+        return true;
+    }
 
     public PathExecutor(PathingBehavior behavior, IPath path) {
         this.behavior = behavior;
@@ -97,6 +107,15 @@ public class PathExecutor implements IPathExecutor, Helper {
             return true; // stop bugging me, I'm done
         }
         Movement movement = (Movement) path.movements().get(pathPosition);
+        if (detour != null) {
+            boolean reroute = detour == movement && movement.safeToCancel() && ctx.player().onGround();
+            detour = null;
+            if (reroute) {
+                behavior.stepMemory().remember(movement, true);
+                cancel();
+                return true;
+            }
+        }
         BetterBlockPos whereAmI = ctx.playerFeet();
         if (!movement.getValidPositions().contains(whereAmI)) {
             for (int i = 0; i < pathPosition && i < path.length(); i++) {//this happens for example when you lag out and get teleported back a couple blocks
@@ -223,17 +242,25 @@ public class PathExecutor implements IPathExecutor, Helper {
         }
         MovementStatus movementStatus = movement.update();
         if (movementStatus == UNREACHABLE || movementStatus == FAILED) {
+            behavior.stepMemory().remember(movement, false);
             logDebug("Movement returns status " + movementStatus);
             cancel();
             return true;
         }
         if (movementStatus == SUCCESS) {
+            behavior.stepMemory().passed(movement);
             //System.out.println("Movement done, next path");
             pathPosition++;
             onChangeInPathPosition();
             onTick();
             return true;
         } else {
+            if (stuckWalking(movement, movementStatus)) {
+                logDebug("No progress against a wall. Looking for a detour.");
+                behavior.stepMemory().remember(movement, false);
+                cancel();
+                return true;
+            }
             sprintNextTick = shouldSprintNextTick();
             if (!sprintNextTick) {
                 ctx.player().setSprinting(false); // letting go of control doesn't make you stop sprinting actually
@@ -244,6 +271,7 @@ public class PathExecutor implements IPathExecutor, Helper {
                 // as you break the blocks required, the remaining cost goes down, to the point where
                 // ticksOnCurrent is greater than recalculateCost + 100
                 // this is why we cache cost at the beginning, and don't recalculate for this comparison every tick
+                behavior.stepMemory().remember(movement, false);
                 logDebug("This movement has taken too long (" + ticksOnCurrent + " ticks, expected " + currentMovementOriginalCostEstimate + "). Cancelling.");
                 cancel();
                 return true;
@@ -577,12 +605,26 @@ public class PathExecutor implements IPathExecutor, Helper {
         return next instanceof MovementDiagonal && Baritone.settings().allowOvershootDiagonalDescend.value;
     }
 
+    private boolean stuckWalking(Movement movement, MovementStatus status) {
+        var input = behavior.baritone.getInputOverrideHandler();
+        var player = ctx.player();
+        boolean walking = status == RUNNING && player.horizontalCollision && player.onGround()
+                && (movement instanceof MovementTraverse || movement instanceof MovementDiagonal)
+                && movement.getSrc().y == movement.getDest().y && movement.safeToCancel()
+                && !player.isInWater() && !player.isInLava() && !player.onClimbable()
+                && input.isInputForcedDown(Input.MOVE_FORWARD)
+                && !input.isInputForcedDown(Input.SNEAK) && !input.isInputForcedDown(Input.JUMP)
+                && !input.isInputForcedDown(Input.CLICK_LEFT) && !input.isInputForcedDown(Input.CLICK_RIGHT);
+        return collision.update(movement, walking, player.getX(), player.getZ());
+    }
+
     private void onChangeInPathPosition() {
         clearKeys();
         ticksOnCurrent = 0;
     }
 
     private void clearKeys() {
+        collision.reset();
         // i'm just sick and tired of this snippet being everywhere lol
         behavior.baritone.getInputOverrideHandler().clearAllKeys();
     }
