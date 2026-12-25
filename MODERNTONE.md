@@ -14,9 +14,23 @@
 
 На других платформах с JDK 21 выполните `sh scripts/loom/gradlew -p scripts/loom :test :remapJar`. Отчёт JUnit находится в scripts/loom/build/reports/tests/test/index.html. Корневая сборка Gradle 8.7 с Unimined сохранена для сравнения с upstream. При упаковке она сообщает об ошибках сопоставления классов Mixin.
 
+## Проверка запуска перед выдачей JAR
+
+Для проверки на Windows нужен установленный профиль PolyMC `1.21.11` в `%APPDATA%\PolyMC` с уже загруженными библиотеками и ресурсами. Сборка проверена с Fabric Loader 0.20.1. Выполните в PowerShell
+
+```powershell
+.\scripts\moderntone.ps1 -CheckLaunch -Tasks ':clean',':test',':remapJar'
+```
+
+Скрипт дважды запускает настоящий клиент Minecraft с тестовым именем без входа в аккаунт. Сначала загружается только Moderntone на Fabric, затем копии активных JAR профиля с новой сборкой вместо старого Baritone или Moderntone. Оба запуска используют отдельные каталоги в `.gradle/smoke`. Миры и настройки игрока туда не копируются. Сторонние моды могут проверять обновления. При отсутствии совместимого шейдера Euphoria Patcher может записать ссылку в буфер обмена Windows.
+
+Проверка дожидается главного меню после загрузки ресурсов, проверяет создание `MineProcess` и регистрацию команд `mine`, `queue`, `depot`, `memory`, `guard`, `routeinfo`, затем закрывает клиент. Для успеха нужны отметка `SMOKE PASS` в `out.txt`, код выхода 0 и отсутствие отчёта о вылете в обоих запусках. Вход в мир и выполнение команд проверяются отдельно.
+
+Только после двух успешных запусков скрипт с параметром `-CheckLaunch` обновляет JAR в `dist`. Обычная сборка оставляет результат в `scripts/loom/build/libs`. Перед передачей файла сверяйте его SHA-256 с обеими строками `Minecraft title screen OK`.
+
 ## Установка
 
-В отдельном профиле Fabric 1.21.11 с Loader 0.18.2 поместите в mods файл `moderntone-fabric-1.21.11-SNAPSHOT.jar` из scripts/loom/build/libs. Скрипт PowerShell также копирует его в dist. Варианты dev и dev-shadow предназначены для разработки. Уберите из профиля другие сборки Baritone с тем же идентификатором baritone-meteor. Сохраните копию baritone/settings.txt перед проверкой старого профиля.
+В отдельном профиле Fabric 1.21.11 поместите в mods файл `moderntone-fabric-1.21.11-SNAPSHOT.jar` из `dist`. Варианты dev и dev-shadow предназначены для разработки. Уберите из профиля другие сборки Baritone с тем же идентификатором baritone-meteor. Сохраните копию baritone/settings.txt перед проверкой старого профиля.
 
 [Команды Baritone](USAGE.md) · [Возможности](FEATURES.md) · [Документация исходного проекта](README.md)
 
