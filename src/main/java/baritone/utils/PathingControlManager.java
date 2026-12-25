@@ -60,7 +60,13 @@ public class PathingControlManager implements IPathingControlManager {
         processes.add(process);
     }
 
-    public void cancelEverything() { // called by PathingBehavior on TickEvent Type OUT
+    public boolean hasOrdinaryTask() {
+        return active.stream().anyMatch(proc -> !proc.isTemporary()
+                && (proc != baritone.getCustomGoalProcess() || baritone.getCustomGoalProcess().hasDestination()));
+    }
+
+    public void cancelEverything() {
+        baritone.expedition().stop(); // called by PathingBehavior on TickEvent Type OUT
         inControlLastTick = null;
         inControlThisTick = null;
         command = null;
@@ -180,6 +186,7 @@ public class PathingControlManager implements IPathingControlManager {
 
     public PathingCommand executeProcesses() {
         for (IBaritoneProcess process : processes) {
+            if (process == baritone.expedition()) continue;
             if (process.isActive()) {
                 if (!active.contains(process)) {
                     // put a newly active process at the very front of the queue
@@ -189,6 +196,10 @@ public class PathingControlManager implements IPathingControlManager {
                 active.remove(process);
             }
         }
+        // Evaluate the temporary supervisor after the ordinary jobs, without rescanning their state.
+        var expedition = baritone.expedition();
+        if (!expedition.isActive()) active.remove(expedition);
+        else if (!active.contains(expedition)) active.add(0, expedition);
         // ties are broken by which was added to the beginning of the list first
         active.sort(Comparator.comparingDouble(IBaritoneProcess::priority).reversed());
 

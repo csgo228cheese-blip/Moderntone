@@ -32,6 +32,7 @@ import baritone.utils.BaritoneProcessHelper;
 import baritone.utils.BlockStateInterface;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
@@ -61,6 +62,84 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
     private GoalRunAway branchPointRunaway;
     private int desiredQuantity;
     private int tickCount;
+    private volatile long generation;
+    private BlockPos lockedOre;
+    private boolean toolWarning;
+
+    public boolean needsPickaxe() {
+        BlockOptionalMetaLookup active = filter;
+        return active != null && active.blocks().stream()
+                .anyMatch(b -> b.getBlock().defaultBlockState().is(BlockTags.MINEABLE_WITH_PICKAXE));
+    }
+
+    public boolean canHarvestTargets(ItemStack stack) {
+        BlockOptionalMetaLookup active = filter;
+        return active == null || active.blocks().stream().map(b -> b.getBlock().defaultBlockState())
+                .filter(s -> s.is(BlockTags.MINEABLE_WITH_PICKAXE) && s.requiresCorrectToolForDrops())
+                .allMatch(stack::isCorrectToolForDrops);
+    }
+
+    public boolean hasQuota() {
+        BlockOptionalMetaLookup active = filter;
+        return active != null && desiredQuantity > 0 && ctx.player().getInventory().getNonEquipmentItems().stream()
+                .filter(active::has).mapToInt(ItemStack::getCount).sum() >= desiredQuantity;
+    }
+
+    public boolean matches(ItemStack stack) {
+        BlockOptionalMetaLookup active = filter;
+        return active != null && active.has(stack);
+    }
+
+    public static double oreScore(double distance, double yaw, double pitch, boolean adjacent) {
+        return distance + Math.abs(Rotation.normalizeYaw((float) yaw)) / 65.0
+                + Math.abs(pitch) / 90.0 - (adjacent ? 0.7 : 0);
+    }
+
+    private boolean mineVisible(List<BlockPos> candidates) {
+        BlockOptionalMetaLookup active = filter;
+        if (active == null) return false;
+        Rotation view = ctx.playerRotations();
+        BlockPos best = null;
+        Rotation aim = null;
+        double lowest = Double.POSITIVE_INFINITY;
+        int checked = 0;
+        for (BlockPos pos : candidates) {
+            if (pos.equals(ctx.playerFeet().below()) || blacklist.contains(pos)
+                    || pos.distToCenterSqr(ctx.playerHead()) > 30 || !ctx.world().hasChunkAt(pos)) continue;
+            BlockState state = ctx.world().getBlockState(pos);
+            if (!active.has(state) || MovementHelper.avoidBreaking(baritone.bsi, pos.getX(), pos.getY(), pos.getZ(), state)
+                    || state.getDestroySpeed(ctx.world(), pos) < 0) continue;
+            if (++checked > 24 && !pos.equals(lockedOre)) continue;
+            Optional<Rotation> target = RotationUtils.reachable(ctx, pos);
+            if (target.isEmpty()) continue;
+            Rotation angle = target.get();
+            double score = oreScore(Math.sqrt(pos.distToCenterSqr(ctx.playerHead())),
+                    angle.getYaw() - view.getYaw(), angle.getPitch() - view.getPitch(),
+                    lockedOre != null && lockedOre.distSqr(pos) <= 2);
+            if (pos.equals(lockedOre)) score = -1;
+            if (score < lowest) {
+                lowest = score;
+                best = pos;
+                aim = angle;
+            }
+            if (score < 0) break;
+        }
+        lockedOre = best;
+        if (best == null) return false;
+        baritone.getLookBehavior().updateTarget(aim, true);
+        MovementHelper.switchToBestToolFor(ctx, ctx.world().getBlockState(best));
+        BlockState targetState = ctx.world().getBlockState(best);
+        if (!ctx.player().isCreative() && targetState.requiresCorrectToolForDrops()
+                && !Baritone.settings().assumeExternalAutoTool.value
+                && !ctx.player().getMainHandItem().isCorrectToolForDrops(targetState)) {
+            if (!toolWarning) logDirect("Для добычи нужен подходящий инструмент на панели.");
+            toolWarning = true;
+            return true;
+        }
+        toolWarning = false;
+        if (ctx.isLookingAt(best)) baritone.getInputOverrideHandler().setInputForceState(Input.CLICK_LEFT, true);
+        return true;
+    }
 
     public MineProcess(Baritone baritone) {
         super(baritone);
@@ -73,15 +152,10 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
 
     @Override
     public PathingCommand onTick(boolean calcFailed, boolean isSafeToCancel) {
-        if (desiredQuantity > 0) {
-            int curr = ctx.player().getInventory().getNonEquipmentItems().stream()
-                    .filter(stack -> filter.has(stack))
-                    .mapToInt(ItemStack::getCount).sum();
-            if (curr >= desiredQuantity) {
-                logDirect("Have " + curr + " valid items");
-                cancel();
-                return null;
-            }
+        if (hasQuota()) {
+            logDirect("Collected at least " + desiredQuantity + " valid items");
+            cancel();
+            return null;
         }
         if (calcFailed) {
             if (!knownOreLocations.isEmpty() && Baritone.settings().blacklistClosestOnFailure.value) {
@@ -106,7 +180,8 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
         List<BlockPos> curr = new ArrayList<>(knownOreLocations);
         if (mineGoalUpdateInterval != 0 && tickCount++ % mineGoalUpdateInterval == 0) { // big brain
             CalculationContext context = new CalculationContext(baritone, true);
-            Baritone.getExecutor().execute(() -> rescan(curr, context));
+            long job = generation;
+            Baritone.getExecutor().execute(() -> rescan(curr, context, job));
         }
         if (Baritone.settings().legitMine.value) {
             if (!addNearby()) {
@@ -120,6 +195,10 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
                 .filter(pos -> !(BlockStateInterface.get(ctx, pos).getBlock() instanceof AirBlock)) // after breaking a block, it takes mineGoalUpdateInterval ticks for it to actually update this list =(
                 .min(Comparator.comparingDouble(ctx.playerFeet().above()::distSqr));
         baritone.getInputOverrideHandler().clearAllKeys();
+        if (Baritone.settings().smartMining.value && isSafeToCancel && ctx.player().onGround()
+                && Baritone.settings().allowBreak.value && mineVisible(curr)) {
+            return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
+        }
         if (shaft.isPresent() && ctx.player().onGround()) {
             BlockPos pos = shaft.get();
             BlockState state = baritone.bsi.get0(pos);
@@ -223,7 +302,8 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
         return new PathingCommand(branchPointRunaway, PathingCommandType.REVALIDATE_GOAL_AND_PATH);
     }
 
-    private void rescan(List<BlockPos> already, CalculationContext context) {
+    private void rescan(List<BlockPos> already, CalculationContext context, long job) {
+        if (job != generation) return;
         BlockOptionalMetaLookup filter = filterFilter();
         if (filter == null) {
             return;
@@ -234,6 +314,14 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
         List<BlockPos> dropped = droppedItemsScan();
         List<BlockPos> locs = searchWorld(context, filter, Baritone.settings().mineMaxOreLocationsCount.value, already, blacklist, dropped);
         locs.addAll(dropped);
+        // A slow scan from a completed queue entry must not cancel the next mining job.
+        Runnable publish = () -> acceptScan(job, filter, locs);
+        if (ctx.minecraft().isSameThread()) publish.run();
+        else ctx.minecraft().execute(publish);
+    }
+
+    private void acceptScan(long job, BlockOptionalMetaLookup filter, List<BlockPos> locs) {
+        if (job != generation) return;
         if (locs.isEmpty() && !Baritone.settings().exploreForBlocks.value) {
             logDirect("No locations for " + filter + " known, cancelling");
             if (Baritone.settings().notificationOnMineFail.value) {
@@ -504,6 +592,9 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
 
     @Override
     public void mine(int quantity, BlockOptionalMetaLookup filter) {
+        generation++;
+        lockedOre = null;
+        toolWarning = false;
         this.filter = filter;
         if (this.filterFilter() == null) {
             this.filter = null;
@@ -515,7 +606,7 @@ public final class MineProcess extends BaritoneProcessHelper implements IMinePro
         this.branchPointRunaway = null;
         this.anticipatedDrops = new HashMap<>();
         if (filter != null) {
-            rescan(new ArrayList<>(), new CalculationContext(baritone));
+            rescan(new ArrayList<>(), new CalculationContext(baritone), generation);
         }
     }
 

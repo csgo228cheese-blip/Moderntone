@@ -752,6 +752,21 @@ public final class Settings {
      */
     public final Setting<Boolean> fadePath = new Setting<>(false);
 
+    /** Check the next six steps for visible threats and hazardous blocks. */
+    public final Setting<Boolean> anticipateHazards = new Setting<>(true);
+
+    /** Replan around approaching hostiles and retreat when threatened. */
+    public final Setting<Boolean> smartMobs = new Setting<>(true);
+
+    /** Pause at low health or critical hunger. */
+    public final Setting<Boolean> survivalGuard = new Setting<>(true);
+
+    /** Persist successful ground steps and danger points for this world. */
+    public final Setting<Boolean> rememberTerrain = new Setting<>(true);
+
+    /** Prefer reachable ore with low turn cost and keep the target until broken. */
+    public final Setting<Boolean> smartMining = new Setting<>(true);
+
     /** Anticipate ordinary flat turns on an open floor and slow down at right angles. */
     public final Setting<Boolean> anticipateTurns = new Setting<>(true);
 

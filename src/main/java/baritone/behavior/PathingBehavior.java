@@ -58,6 +58,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
     @Override
     public void onWorldEvent(WorldEvent event) {
         stepMemory.clear();
+        baritone.expedition().resetWorld();
     }
 
     private PathExecutor current;
@@ -115,6 +116,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
         }
 
         stepMemory.advance();
+        baritone.expedition().updateWorld();
         expectedSegmentStart = pathStart();
         baritone.getPathingControlManager().preTick();
         tickPath();
@@ -172,7 +174,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
                     logDebug("All done. At " + goal);
                     queuePathEvent(PathEvent.AT_GOAL);
                     next = null;
-                    if (Baritone.settings().disconnectOnArrival.value) {
+                    if (Baritone.settings().disconnectOnArrival.value && !baritone.expedition().travelling()) {
                         if (ctx.world() instanceof ClientLevel clientLevel) {
                             clientLevel.disconnect(Component.literal("[Baritone] Arrived at goal!"));
                         }
@@ -579,6 +581,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
             }
         }
         Favoring favoring = new Favoring(context.getBaritone().getPlayerContext(), previous, context);
+        baritone.expedition().applyCosts(favoring);
         BetterBlockPos feet = ctx.playerFeet();
         var realStart = new BetterBlockPos(start);
         var sub = feet.subtract(realStart);

@@ -173,7 +173,9 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
                 long hashCode = BetterBlockPos.longHash(res.x, res.y, res.z);
                 if (isFavoring) {
                     // see issue #18
-                    actionCost *= favoring.calculate(hashCode);
+                    double factor = favoring.calculate(hashCode);
+                    if (factor == Double.POSITIVE_INFINITY) continue;
+                    actionCost *= factor;
                 }
                 actionCost *= preference.factor(hashCode);
                 PathNode previous = currentNode.previous;

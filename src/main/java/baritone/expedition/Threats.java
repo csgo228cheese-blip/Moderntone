@@ -1,0 +1,158 @@
+/*
+ * This file is part of Baritone.
+ *
+ * Baritone is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Baritone is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with Baritone.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package baritone.expedition;
+
+import baritone.api.utils.BetterBlockPos;
+import baritone.api.utils.IPlayerContext;
+import baritone.pathing.path.PathExecutor;
+import baritone.pathing.movement.movements.MovementDiagonal;
+import baritone.pathing.movement.movements.MovementTraverse;
+import baritone.utils.pathing.Favoring;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.monster.EnderMan;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.monster.RangedAttackMob;
+import net.minecraft.world.entity.monster.spider.Spider;
+import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+final class Threats {
+    record Contact(Vec3 now, Vec3 predicted, double radius, boolean urgent) {
+        double multiplier(double distance) {
+            double risk = Math.clamp(1 - distance / radius, 0, 1);
+            return 1 + (urgent ? 30 : 12) * risk * risk;
+        }
+
+        // If already within arm's reach allow escaping outward, even from the same block.
+        boolean blocksRetreat(Vec3 from, Vec3 point) {
+            double d = distance(point);
+            return d < (urgent ? 3.0 : 1.6) && d + 0.05 < distance(from);
+        }
+
+        double distance(Vec3 point) {
+            return Math.min(now.distanceTo(point), predicted.distanceTo(point));
+        }
+    }
+
+    private final List<Contact> contacts = new ArrayList<>();
+
+    private PathExecutor tracked;
+    private final java.util.Set<Long> open = new java.util.HashSet<>();
+
+    static double radius(boolean creeper, boolean lit, boolean ranged, boolean vulnerable) {
+        double base = creeper ? (lit ? 7 : 5) : ranged ? 5.5 : 3.5;
+        return base + (vulnerable ? 1.5 : 0);
+    }
+
+    static boolean exposed(float hp, int armor, int food) {
+        return hp <= 10 || armor < 5 || food <= 6;
+    }
+
+    void scan(IPlayerContext ctx) {
+        contacts.clear();
+        var player = ctx.player();
+        boolean vulnerable = exposed(player.getHealth(), player.getArmorValue(), player.getFoodData().getFoodLevel());
+        ctx.entitiesStream().filter(e -> e instanceof Mob && e.isAlive() && e.distanceToSqr(player) <= 24 * 24)
+                .map(e -> (Mob) e).filter(m -> m instanceof Enemy || m.getTarget() == player)
+                .filter(m -> !(m instanceof EnderMan ender) || ender.isCreepy())
+                .filter(m -> !(m instanceof ZombifiedPiglin) || m.isAggressive() || m.getTarget() == player)
+                .filter(m -> !(m instanceof Spider) || m.isAggressive() || player.getLightLevelDependentMagicValue() < 0.5)
+                .sorted(Comparator.comparingDouble(m -> m.distanceToSqr(player))).limit(24)
+                .filter(player::hasLineOfSight)
+                .forEach(m -> {
+                    boolean lit = m instanceof Creeper c && (c.isIgnited() || c.getSwellDir() > 0);
+                    double radius = radius(m instanceof Creeper, lit, m instanceof RangedAttackMob, vulnerable);
+                    Vec3 now = m.position();
+                    Vec3 future = now.add(Math.clamp((now.x - m.xo) * 7, -2, 2), 0,
+                            Math.clamp((now.z - m.zo) * 7, -2, 2));
+                    contacts.add(new Contact(now, future, radius, lit));
+                });
+    }
+
+    List<Contact> nearby(Vec3 player, boolean retreating) {
+        return contacts.stream().filter(c -> c.distance(player) <= c.radius + (retreating ? 2 : 0)).toList();
+    }
+
+    void clear() {
+        contacts.clear();
+        tracked = null;
+        open.clear();
+    }
+
+    void clearContacts() {
+        contacts.clear();
+    }
+
+    int count() {
+        return contacts.size();
+    }
+
+    void apply(Favoring costs, Vec3 player, boolean retreat) {
+        for (Contact c : contacts) {
+            BlockPos center = BlockPos.containing(c.now);
+            int r = (int) Math.ceil(c.radius) + 2;
+            for (BlockPos p : BlockPos.betweenClosed(center.offset(-r, -2, -r), center.offset(r, 2, r))) {
+                Vec3 point = Vec3.atBottomCenterOf(p);
+                double d = c.distance(point);
+                if (d >= c.radius) continue;
+                long key = BetterBlockPos.longHash(p.getX(), p.getY(), p.getZ());
+                if (retreat && c.blocksRetreat(player, point)) costs.block(key);
+                else costs.discourage(key, c.multiplier(d));
+            }
+        }
+    }
+
+    // Inspect the next six actual destinations. Do not query unloaded chunks.
+    BlockPos hazard(IPlayerContext ctx, PathExecutor path) {
+        if (path != tracked) {
+            open.clear();
+            tracked = path;
+        }
+        var previous = new java.util.HashSet<>(open);
+        open.clear();
+        var steps = path.getPath().movements();
+        for (int i = path.getPosition(); i < Math.min(steps.size(), path.getPosition() + 6); i++) {
+            BlockPos p = steps.get(i).getDest();
+            if (!ctx.world().hasChunkAt(p)) break;
+            var floor = ctx.world().getBlockState(p.below());
+            var body = ctx.world().getBlockState(p);
+            if (floor.is(Blocks.MAGMA_BLOCK) || floor.is(Blocks.LAVA) || body.is(Blocks.LAVA)
+                    || body.is(Blocks.FIRE) || body.is(Blocks.SOUL_FIRE) || body.is(Blocks.CACTUS)) return p;
+            var move = steps.get(i);
+            if ((move instanceof MovementTraverse || move instanceof MovementDiagonal) && move.getSrc().y == p.getY()) {
+                // Planned excavation and bridge construction must not be mistaken for new obstacles.
+                boolean walkable = floor.isCollisionShapeFullBlock(ctx.world(), p.below())
+                        && body.isAir() && ctx.world().isEmptyBlock(p.above());
+                if (walkable) open.add(p.asLong());
+                else if (previous.contains(p.asLong())) return p;
+            }
+            Vec3 point = Vec3.atBottomCenterOf(p);
+            for (Contact c : contacts) {
+                if (c.distance(point) < c.radius && c.distance(point) < c.distance(ctx.player().position())) return p;
+            }
+        }
+        return null;
+    }
+}

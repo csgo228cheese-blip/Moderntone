@@ -45,6 +45,18 @@ public final class Favoring {
         }
     }
 
+    public void prefer(long hash, double factor) {
+        favorings.put(hash, favorings.get(hash) * factor);
+    }
+
+    public void block(long hash) {
+        favorings.put(hash, Double.POSITIVE_INFINITY);
+    }
+
+    public void discourage(long hash, double factor) {
+        favorings.put(hash, Math.max(favorings.get(hash), factor));
+    }
+
     public boolean isEmpty() {
         return favorings.isEmpty();
     }

@@ -249,6 +249,9 @@ public class PathExecutor implements IPathExecutor, Helper {
         }
         if (movementStatus == SUCCESS) {
             behavior.stepMemory().passed(movement);
+            if (ctx.player().onGround() && ctx.playerFeet().equals(movement.getDest())) {
+                behavior.baritone.expedition().road(movement.getDest());
+            }
             //System.out.println("Movement done, next path");
             pathPosition++;
             onChangeInPathPosition();

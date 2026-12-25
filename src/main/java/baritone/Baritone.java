@@ -30,6 +30,7 @@ import baritone.cache.WorldProvider;
 import baritone.command.manager.CommandManager;
 import baritone.event.GameEventHandler;
 import baritone.process.*;
+import baritone.expedition.Expedition;
 import baritone.selection.SelectionManager;
 import baritone.utils.BlockStateInterface;
 import baritone.utils.GuiClick;
@@ -70,6 +71,12 @@ public class Baritone implements IBaritone {
     private final LookBehavior lookBehavior;
     private final InventoryBehavior inventoryBehavior;
     private final InputOverrideHandler inputOverrideHandler;
+
+    private final Expedition expedition;
+
+    public Expedition expedition() {
+        return expedition;
+    }
 
     private final FollowProcess followProcess;
     private final MineProcess mineProcess;
@@ -127,6 +134,7 @@ public class Baritone implements IBaritone {
         }
 
         this.worldProvider = new WorldProvider(this);
+        this.expedition = this.registerProcess(Expedition::new);
         this.selectionManager = new SelectionManager(this);
         this.commandManager = new CommandManager(this);
     }
