@@ -1,0 +1,24 @@
+plugins {
+    id 'fabric-loom' version '1.15.5'
+}
+version = "1.21.11-SNAPSHOT"
+repositories { mavenCentral(); maven { url='https://babbaj.github.io/maven/'; content { includeGroup 'dev.babbaj' } } }
+dependencies {
+    minecraft "com.mojang:minecraft:1.21.11"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:0.18.2"
+    implementation 'dev.babbaj:nether-pathfinder:1.4.1'
+    include 'dev.babbaj:nether-pathfinder:1.4.1'
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+    testImplementation 'junit:junit:4.13.2'
+}
+sourceSets {
+    main {
+        java.srcDirs = ['../../src/main/java','../../src/launch/java','../../src/api/java','../../fabric/src/main/java','../../src/schematica_api/java']
+        resources.srcDirs = ['../../src/main/resources','../../src/launch/resources','../../src/api/resources','../../fabric/src/main/resources']
+    }
+    test.java.srcDirs = ['../../src/test/java']
+}
+processResources { filesMatching("fabric.mod.json") { expand "version":project.version } }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+jar { exclude 'com/github/lunatrius/**' }

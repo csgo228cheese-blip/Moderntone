@@ -10,13 +10,13 @@
 .\scripts\moderntone.ps1
 ```
 
-Скрипт выбирает JDK 21 из JAVA_HOME или Program Files\Java, запускает тесты и собирает Fabric через Gradle Wrapper 8.7. Для другого расположения укажите параметр -Jdk 'D:\Java\jdk-21'. Для запуска только тестов укажите -Tasks ':test'. После выхода скрипт восстанавливает JAVA_HOME.
+Скрипт выбирает JDK 21 из JAVA_HOME или Program Files\Java, запускает тесты и собирает Fabric через Fabric Loom 1.15.5 и Gradle Wrapper 9.4.0. Для другого расположения укажите параметр -Jdk 'D:\Java\jdk-21'. Для запуска только тестов укажите -Tasks ':test'. После выхода скрипт восстанавливает JAVA_HOME.
 
-На других платформах с JDK 21 выполните `./gradlew :test :fabric:remapJar`. Отчёт JUnit находится в build/reports/tests/test/index.html.
+На других платформах с JDK 21 выполните `sh scripts/loom/gradlew -p scripts/loom :test :remapJar`. Отчёт JUnit находится в scripts/loom/build/reports/tests/test/index.html. Корневая сборка Gradle 8.7 с Unimined сохранена для сравнения с upstream. При упаковке она сообщает об ошибках сопоставления классов Mixin.
 
 ## Установка
 
-В отдельном профиле Fabric 1.21.11 с Loader 0.18.1 поместите в mods файл из fabric/build/libs с окончанием -SNAPSHOT.jar. Варианты dev и dev-shadow предназначены для разработки. Уберите из профиля другие сборки Baritone с тем же идентификатором baritone-meteor. Сохраните копию baritone/settings.txt перед проверкой старого профиля.
+В отдельном профиле Fabric 1.21.11 с Loader 0.18.2 поместите в mods файл `moderntone-fabric-1.21.11-SNAPSHOT.jar` из scripts/loom/build/libs. Скрипт PowerShell также копирует его в dist. Варианты dev и dev-shadow предназначены для разработки. Уберите из профиля другие сборки Baritone с тем же идентификатором baritone-meteor. Сохраните копию baritone/settings.txt перед проверкой старого профиля.
 
 [Команды Baritone](USAGE.md) · [Возможности](FEATURES.md) · [Документация исходного проекта](README.md)
 
@@ -54,6 +54,6 @@
 ## Карта кода
 
 - [SmoothTurn](src/main/java/baritone/behavior/SmoothTurn.java) рассчитывает скорость по двум осям и тормозит при приближении к цели. [LookBehavior](src/main/java/baritone/behavior/LookBehavior.java) выполняет шаг один раз за тик и сбрасывает скорость при потере цели.
-- [MixinClientPlayerEntity](src/launch/java/baritone/launch/mixins/MixinClientPlayerEntity.java) интерполирует поворот между тиками. При движении физика Baritone продолжает ориентироваться на направление пути. Во время быстрого поворота направление движения может опережать камеру. Для элитр и транспорта используется отдельная логика исходного проекта.
+- [MixinClientPlayerEntity](src/launch/java/baritone/launch/mixins/MixinClientPlayerEntity.java) интерполирует поворот между тиками кубической кривой Эрмита с ограничением касательных. При движении физика Baritone продолжает ориентироваться на направление пути. Во время быстрого поворота направление движения может опережать камеру. Для элитр и транспорта используется отдельная логика исходного проекта.
 - [RoutePreference](src/main/java/baritone/pathing/calc/RoutePreference.java) меняет оценки допустимых переходов в [A*](src/main/java/baritone/pathing/calc/AStarPathFinder.java). Поворот оценивается по предыдущей точке лучшего найденного пути. Это эвристика, гарантий кратчайшего пути нет.
 - [Settings](src/api/java/baritone/api/Settings.java) хранит начальные значения. Для настроек сборки см. [gradle.properties](gradle.properties).
