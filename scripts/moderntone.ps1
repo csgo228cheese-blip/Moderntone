@@ -14,7 +14,7 @@ try {
         if ($Tasks -notcontains ':remapJar') { throw 'Launch checks require :remapJar' }
         $jar = (Get-Item 'scripts/loom/build/libs/moderntone-fabric-1.21.11-SNAPSHOT.jar').FullName
         $hash = (Get-FileHash -LiteralPath $jar).Hash
-        & "$PSScriptRoot/smoke-polymc.ps1" -Jar $jar -Minimal
+        & "$PSScriptRoot/smoke-polymc.ps1" -Jar $jar -Minimal -Walk
         & "$PSScriptRoot/smoke-polymc.ps1" -Jar $jar
         if ((Get-FileHash -LiteralPath $jar).Hash -ne $hash) { throw 'JAR changed during launch checks' }
         New-Item -ItemType Directory -Force dist | Out-Null

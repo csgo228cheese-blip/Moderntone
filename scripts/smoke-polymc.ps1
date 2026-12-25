@@ -3,7 +3,8 @@ param(
     [string]$PolyMC = "$env:APPDATA\PolyMC",
     [string]$Instance = '1.21.11',
     [string]$Jdk = $env:JAVA_HOME,
-    [switch]$Minimal
+    [switch]$Minimal,
+    [switch]$Walk
 )
 $ErrorActionPreference = 'Stop'
 $profilePath = Join-Path $PolyMC "instances/$Instance"
@@ -46,12 +47,13 @@ foreach ($component in $components) {
 }
 if (!$game -or !(Test-Path -LiteralPath $game)) { throw 'No local 1.21.11 client' }
 $classpath += $game
-& "$Jdk/bin/javac.exe" -d $classes.FullName "$PSScriptRoot/SmokeClient.java"
+& "$Jdk/bin/javac.exe" -d $classes.FullName "$PSScriptRoot/SmokeClient.java" "$PSScriptRoot/SmokeWalk.java"
 if ($LASTEXITCODE) { throw 'Failed to compile game probe' }
 $cp = ($classpath -join ';').Replace('\','/')
 $assets = $PolyMC.Replace('\','/') + '/assets'
 $launch = @(
     '-Xmx4G -Duser.language=en'
+    if ($Walk) { '-Dmoderntone.walk=true' }
     "-cp `"$cp`" SmokeClient"
     "--username SmokeTest --version 1.21.11 --gameDir . --assetsDir `"$assets`" --assetIndex $assetIndex"
     '--uuid 00000000000000000000000000000001 --accessToken offline --versionType release --width 854 --height 480'
@@ -63,7 +65,8 @@ if (!$client.WaitForExit(180000)) {
     $client.Kill()
     throw "Title screen timeout. See $run/out.txt"
 }
-if ($client.ExitCode -ne 0 -or !(Select-String -Quiet -LiteralPath "$run/out.txt" -SimpleMatch 'SMOKE PASS title screen') -or (Test-Path "$run/crash-reports/*.txt")) {
+$expected = if ($Walk) { 'SMOKE PASS walk' } else { 'SMOKE PASS title screen' }
+if ($client.ExitCode -ne 0 -or !(Select-String -Quiet -LiteralPath "$run/out.txt" -SimpleMatch $expected) -or (Test-Path "$run/crash-reports/*.txt")) {
     throw "Client did not pass startup check. Exit $($client.ExitCode). See $run/out.txt and $run/err.txt"
 }
 Write-Host "Minecraft title screen OK. Exit $($client.ExitCode). JAR SHA256 $((Get-FileHash -LiteralPath $Jar).Hash)"

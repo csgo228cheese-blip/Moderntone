@@ -1,6 +1,10 @@
 # Moderntone  |  Fabric 1.21.11
 
-[Moderntone (RU)](MODERNTONE.md)
+[Скачать JAR](https://github.com/csgo228cheese-blip/Moderntone/releases/latest) · [Установка и команды](MODERNTONE.md) · [Исходный проект](https://github.com/MeteorDevelopment/baritone/tree/1.21.11)
+
+Moderntone — форк Meteor Baritone для Minecraft 1.21.11. В нём есть плавные повороты и небольшие движения камеры, обход опасных участков, очередь заданий и память маршрутов. Для проверки в одиночном мире попробуйте `#goto ~ ~ ~32` на ровной площадке. Команда `#cancel` остановит задачу.
+
+Далее приведена документация исходного Baritone. Для установки Moderntone используйте ссылку на релиз выше.
 
 # Baritone
 <p align="center">

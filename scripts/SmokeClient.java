@@ -5,6 +5,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class SmokeClient {
     private static int ready;
     private static String last = "";
+    private static SmokeWalk walk;
+    private static boolean done;
 
     public static void main(String[] args) throws Exception {
         Thread render = Thread.currentThread();
@@ -28,13 +30,19 @@ public final class SmokeClient {
                 if (pending.compareAndSet(false, true)) {
                     ((Executor) client).execute(() -> {
                         try {
+                            if (done) return;
                             Object screen = type.getField("field_1755").get(client);
                             Object overlay = type.getMethod("method_18506").invoke(client);
                             String name = screen == null ? "-" : screen.getClass().getName();
                             String state = name + " overlay=" + (overlay == null ? "-" : overlay.getClass().getName());
                             if (!state.equals(last)) System.out.println("SMOKE screen=" + state);
                             last = state;
-                            if (screen != null && loader.loadClass("net.minecraft.class_442").isInstance(screen) && overlay == null) {
+                            if (walk != null) {
+                                if (walk.sample(client, screen, overlay)) {
+                                    done = true;
+                                    type.getMethod("method_1592").invoke(client);
+                                }
+                            } else if (screen != null && loader.loadClass("net.minecraft.class_442").isInstance(screen) && overlay == null) {
                                 if (++ready == 12) {
                                     Object provider = loader.loadClass("baritone.api.BaritoneAPI").getMethod("getProvider").invoke(null);
                                     Object primary = provider.getClass().getMethod("getPrimaryBaritone").invoke(provider);
@@ -45,11 +53,19 @@ public final class SmokeClient {
                                             throw new IllegalStateException("Missing command " + cmd);
                                     }
                                     System.out.println("SMOKE PASS title screen, commands, " + mine.getClass().getName());
-                                    type.getMethod("method_1592").invoke(client);
+                                    if (Boolean.getBoolean("moderntone.walk")) {
+                                        walk = new SmokeWalk(loader, client, screen, primary, commands);
+                                    } else {
+                                        done = true;
+                                        type.getMethod("method_1592").invoke(client);
+                                    }
                                 }
                             } else ready = 0;
                         } catch (Exception e) {
-                            throw new IllegalStateException("SMOKE probe failed", e);
+                            done = true;
+                            e.printStackTrace();
+                            try { type.getMethod("method_1592").invoke(client); }
+                            catch (Exception stopError) { stopError.printStackTrace(); }
                         } finally {
                             pending.set(false);
                         }

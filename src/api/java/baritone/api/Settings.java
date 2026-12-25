@@ -773,6 +773,9 @@ public final class Settings {
     /** Maximum turn per axis in degrees per tick. */
     public final Setting<Double> smoothTurnLimit = new Setting<>(24d);
 
+    /** Maximum first-person camera sway in degrees during ground navigation. Zero disables it. */
+    public final Setting<Double> cameraSway = new Setting<>(0.9d);
+
     /** Fractional route cost variation per destination. */
     public final Setting<Double> routeVariation = new Setting<>(0.035d);
 

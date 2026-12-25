@@ -54,6 +54,15 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
 
     private final AimProcessor processor;
     private final SmoothTurn turn = new SmoothTurn();
+    private final CameraMotion motion = new CameraMotion(new ForkableRandom());
+
+    public float cameraYawOffset(float partial) {
+        return motion.yaw(partial);
+    }
+
+    public float cameraPitchOffset(float partial) {
+        return motion.pitch(partial);
+    }
 
     public float yawRemaining(float partial) {
         return turn.yawRemaining(partial);
@@ -75,7 +84,7 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
 
     @Override
     public void updateTarget(Rotation rotation, boolean blockInteract) {
-        this.target = new Target(rotation, Target.Mode.resolve(ctx, blockInteract));
+        this.target = new Target(rotation, Target.Mode.resolve(ctx, blockInteract), blockInteract);
     }
 
     @Override
@@ -93,8 +102,9 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     @Override
     public void onPlayerUpdate(PlayerUpdateEvent event) {
 
-        if (event.getState() == EventState.PRE && !smoothGround()) {
-            turn.reset();
+        if (event.getState() == EventState.PRE) {
+            if (!smoothGround()) turn.reset();
+            updateCameraMotion();
         }
         if (this.target == null) {
             return;
@@ -165,11 +175,27 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     @Override
     public void onWorldEvent(WorldEvent event) {
         turn.reset();
+        motion.reset();
         prevRotation = null;
         smoothYawBuffer.clear();
         smoothPitchBuffer.clear();
         this.serverRotation = null;
         this.target = null;
+    }
+
+    private void updateCameraMotion() {
+        Settings settings = Baritone.settings();
+        var player = ctx.player();
+        if (!settings.smoothLook.value || settings.freeLook.value || player.isFallFlying()
+                || player.isPassenger() || player.isSleeping() || !player.isAlive()
+                || ctx.minecraft().screen != null) {
+            motion.reset();
+            return;
+        }
+        boolean active = target != null ? target.mode == Target.Mode.CLIENT : baritone.getPathingBehavior().isPathing();
+        boolean focused = (target != null && target.blockInteract) || player.isUsingItem() || player.isShiftKeyDown();
+        double distance = player.onGround() ? Math.hypot(player.getX() - player.xo, player.getZ() - player.zo) : 0;
+        motion.tick(settings.cameraSway.value, active, focused, distance);
     }
 
     private boolean smoothGround() {
@@ -337,10 +363,12 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
 
         public final Rotation rotation;
         public final Mode mode;
+        public final boolean blockInteract;
 
-        public Target(Rotation rotation, Mode mode) {
+        public Target(Rotation rotation, Mode mode, boolean blockInteract) {
             this.rotation = rotation;
             this.mode = mode;
+            this.blockInteract = blockInteract;
         }
 
         enum Mode {
