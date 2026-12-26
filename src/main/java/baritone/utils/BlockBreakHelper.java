@@ -21,6 +21,7 @@ import baritone.api.BaritoneAPI;
 import baritone.api.utils.IPlayerContext;
 import baritone.utils.accessor.IPlayerControllerMP;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 
@@ -34,6 +35,8 @@ public final class BlockBreakHelper {
 
     private final IPlayerContext ctx;
     private boolean wasHitting;
+    private boolean held;
+    private BlockPos breaking;
     private int breakDelayTimer = 0;
 
     BlockBreakHelper(IPlayerContext ctx) {
@@ -42,14 +45,29 @@ public final class BlockBreakHelper {
 
     public void stopBreakingBlock() {
         // The player controller will never be null, but the player can be
-        if (ctx.player() != null && wasHitting) {
-            ctx.playerController().setHittingBlock(false);
+        if (ctx.player() != null && ctx.minecraft().gameMode != null && wasHitting) {
+            ctx.playerController().setHittingBlock(true);
             ctx.playerController().resetBlockRemoving();
-            wasHitting = false;
         }
+        reset();
     }
 
-    public void tick(boolean isLeftClick) {
+    void reset() {
+        wasHitting = held = false;
+        breaking = null;
+        breakDelayTimer = 0;
+    }
+
+    public void tick(boolean isLeftClick, BlockPos expected) {
+        if (!isLeftClick) {
+            if (wasHitting) stopBreakingBlock();
+            held = false;
+            if (breakDelayTimer > 0) breakDelayTimer--;
+            return;
+        }
+        // Keep the stroke down across adjacent faces, without hitting unrelated blocks in between.
+        if (expected != null && !ctx.isLookingAt(expected)) return;
+        if (wasHitting && expected != null && !expected.equals(breaking)) stopBreakingBlock();
         if (breakDelayTimer > 0) {
             breakDelayTimer--;
             return;
@@ -57,9 +75,9 @@ public final class BlockBreakHelper {
         HitResult trace = ctx.objectMouseOver();
         boolean isBlockTrace = trace != null && trace.getType() == HitResult.Type.BLOCK;
 
-        if (isLeftClick && isBlockTrace) {
+        if (isBlockTrace) {
             ctx.playerController().setHittingBlock(wasHitting);
-            if (ctx.playerController().hasBrokenBlock()) {
+            if (!wasHitting && (!held || expected == null)) {
                 ctx.playerController().syncHeldItem();
                 ctx.playerController().clickBlock(((BlockHitResult) trace).getBlockPos(), ((BlockHitResult) trace).getDirection());
                 ctx.player().swing(InteractionHand.MAIN_HAND);
@@ -76,12 +94,14 @@ public final class BlockBreakHelper {
             }
             // if true, we're breaking a block. if false, we broke the block this tick
             wasHitting = !ctx.playerController().hasBrokenBlock();
+            held = expected != null;
+            breaking = wasHitting ? ((BlockHitResult) trace).getBlockPos() : null;
             // this value will be reset by the MC client handling mouse keys
             // since we're not spoofing the click keybind to the client, the client will stop the break if isDestroyingBlock is true
             // we store and restore this value on the next tick to determine if we're breaking a block
             ctx.playerController().setHittingBlock(false);
-        } else {
-            wasHitting = false;
+        } else if (wasHitting) {
+            stopBreakingBlock();
         }
     }
 }

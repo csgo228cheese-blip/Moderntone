@@ -39,7 +39,10 @@ import java.util.Comparator;
 import java.util.List;
 
 final class Threats {
-    record Contact(Vec3 now, Vec3 predicted, double radius, boolean urgent) {
+    record Contact(Vec3 now, Vec3 predicted, double radius, boolean urgent, boolean explosive, boolean ranged) {
+        Contact(Vec3 now, Vec3 predicted, double radius, boolean urgent) {
+            this(now, predicted, radius, urgent, urgent, false);
+        }
         double multiplier(double distance) {
             double risk = Math.clamp(1 - distance / radius, 0, 1);
             return 1 + (urgent ? 30 : 12) * risk * risk;
@@ -62,7 +65,7 @@ final class Threats {
     private final java.util.Set<Long> open = new java.util.HashSet<>();
 
     static double radius(boolean creeper, boolean lit, boolean ranged, boolean vulnerable) {
-        double base = creeper ? (lit ? 7 : 5) : ranged ? 5.5 : 3.5;
+        double base = creeper ? (lit ? 10 : 7) : ranged ? 16 : 5;
         return base + (vulnerable ? 1.5 : 0);
     }
 
@@ -79,15 +82,16 @@ final class Threats {
                 .filter(m -> !(m instanceof EnderMan ender) || ender.isCreepy())
                 .filter(m -> !(m instanceof ZombifiedPiglin) || m.isAggressive() || m.getTarget() == player)
                 .filter(m -> !(m instanceof Spider) || m.isAggressive() || player.getLightLevelDependentMagicValue() < 0.5)
-                .sorted(Comparator.comparingDouble(m -> m.distanceToSqr(player))).limit(24)
-                .filter(player::hasLineOfSight)
+                .filter(m -> m instanceof Creeper && m.distanceToSqr(player) < 64 || player.hasLineOfSight(m))
+                .sorted(Comparator.comparingDouble(m -> (m instanceof Creeper ? -600 : 0) + m.distanceToSqr(player))).limit(24)
                 .forEach(m -> {
                     boolean lit = m instanceof Creeper c && (c.isIgnited() || c.getSwellDir() > 0);
-                    double radius = radius(m instanceof Creeper, lit, m instanceof RangedAttackMob, vulnerable);
+                    boolean ranged = m instanceof RangedAttackMob || m.getType() == net.minecraft.world.entity.EntityType.SKELETON;
+                    double radius = radius(m instanceof Creeper, lit, ranged, vulnerable);
                     Vec3 now = m.position();
                     Vec3 future = now.add(Math.clamp((now.x - m.xo) * 7, -2, 2), 0,
                             Math.clamp((now.z - m.zo) * 7, -2, 2));
-                    contacts.add(new Contact(now, future, radius, lit));
+                    contacts.add(new Contact(now, future, radius, lit, m instanceof Creeper, ranged));
                 });
     }
 
@@ -118,7 +122,7 @@ final class Threats {
                 double d = c.distance(point);
                 if (d >= c.radius) continue;
                 long key = BetterBlockPos.longHash(p.getX(), p.getY(), p.getZ());
-                if (retreat && c.blocksRetreat(player, point)) costs.block(key);
+                if (c.blocksRetreat(player, point) || !retreat && !c.ranged && d < 3.5 && d < c.distance(player)) costs.block(key);
                 else costs.discourage(key, c.multiplier(d));
             }
         }

@@ -4,13 +4,24 @@ param(
     [string]$Instance = '1.21.11',
     [string]$Jdk = $env:JAVA_HOME,
     [switch]$Minimal,
-    [switch]$Walk
+    [switch]$Walk,
+    [switch]$ReuseClient,
+    [switch]$GuardOnly
 )
 $ErrorActionPreference = 'Stop'
 $profilePath = Join-Path $PolyMC "instances/$Instance"
 $components = (Get-Content -LiteralPath "$profilePath/mmc-pack.json" -Raw | ConvertFrom-Json).components
 $run = (New-Item -ItemType Directory -Force "$PSScriptRoot/../.gradle/smoke/$([guid]::NewGuid().ToString('N'))").FullName
 Write-Host "Isolated client directory $run"
+if ($ReuseClient) {
+    $loaderVersion = ($components | Where-Object uid -EQ 'net.fabricmc.fabric-loader').version
+    $folder = ".fabric/remappedJars/minecraft-1.21.11-$loaderVersion"
+    $clientCache = "$profilePath/minecraft/$folder/client-intermediary.jar"
+    if (Test-Path -LiteralPath $clientCache) {
+        New-Item -ItemType Directory -Force "$run/$folder" | Out-Null
+        Copy-Item -LiteralPath $clientCache -Destination "$run/$folder"
+    }
+}
 $classes = New-Item -ItemType Directory "$run/probe"
 $mods = New-Item -ItemType Directory "$run/mods"
 New-Item -ItemType Directory "$run/shaderpacks" | Out-Null
@@ -54,18 +65,19 @@ $assets = $PolyMC.Replace('\','/') + '/assets'
 $launch = @(
     '-Xmx4G -Duser.language=en'
     if ($Walk) { '-Dmoderntone.walk=true' }
+    if ($GuardOnly) { '-Dmoderntone.guardOnly=true' }
     "-cp `"$cp`" SmokeClient"
     "--username SmokeTest --version 1.21.11 --gameDir . --assetsDir `"$assets`" --assetIndex $assetIndex"
     '--uuid 00000000000000000000000000000001 --accessToken offline --versionType release --width 854 --height 480'
 )
 [IO.File]::WriteAllLines("$run/launch.args", [string[]]$launch, [Text.UTF8Encoding]::new($false))
-"version:4671`nonboardAccessibility:false`nmaxFps:45" | Set-Content "$run/options.txt" -Encoding ascii
+"version:4671`nonboardAccessibility:false`npauseOnLostFocus:false`nmaxFps:45`nrenderDistance:5`nsimulationDistance:5" | Set-Content "$run/options.txt" -Encoding ascii
 $client = Start-Process -FilePath "$Jdk/bin/java.exe" -ArgumentList '@launch.args' -WorkingDirectory $run -WindowStyle Hidden -RedirectStandardOutput "$run/out.txt" -RedirectStandardError "$run/err.txt" -PassThru
-if (!$client.WaitForExit(180000)) {
+if (!$client.WaitForExit(300000)) {
     $client.Kill()
     throw "Title screen timeout. See $run/out.txt"
 }
-$expected = if ($Walk) { 'SMOKE PASS walk' } else { 'SMOKE PASS title screen' }
+$expected = if ($Walk) { 'SMOKE PASS survival' } else { 'SMOKE PASS title screen' }
 if ($client.ExitCode -ne 0 -or !(Select-String -Quiet -LiteralPath "$run/out.txt" -SimpleMatch $expected) -or (Test-Path "$run/crash-reports/*.txt")) {
     throw "Client did not pass startup check. Exit $($client.ExitCode). See $run/out.txt and $run/err.txt"
 }

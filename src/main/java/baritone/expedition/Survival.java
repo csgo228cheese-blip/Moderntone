@@ -1,0 +1,204 @@
+/*
+ * This file is part of Baritone.
+ *
+ * Baritone is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Baritone is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with Baritone.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package baritone.expedition;
+
+import baritone.Baritone;
+import baritone.api.utils.*;
+import baritone.api.utils.input.Input;
+import baritone.pathing.movement.MovementHelper;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.phys.*;
+
+import java.util.List;
+import java.util.function.Predicate;
+
+/** Owns temporary hand selection and immediate defensive actions while a job is active. */
+final class Survival {
+    private final Baritone bot;
+    private final IPlayerContext ctx;
+    private int original = -1, selected = -1, eating, coverTicks, cooldown;
+    private boolean using;
+    private BlockPos cover;
+
+    Survival(Baritone bot) {
+        this.bot = bot;
+        ctx = bot.getPlayerContext();
+    }
+
+    private boolean select(Predicate<ItemStack> match) {
+        var inv = ctx.player().getInventory();
+        var stacks = inv.getNonEquipmentItems();
+        for (int i = 0; i < (Baritone.settings().allowInventory.value ? stacks.size() : 9); i++) {
+            if (!match.test(stacks.get(i))) continue;
+            if (i >= 9) {
+                bot.getInventoryBehavior().attemptToPutOnHotbar(i, slot -> slot == inv.getSelectedSlot());
+                return false;
+            }
+            if (original < 0) original = inv.getSelectedSlot();
+            inv.setSelectedSlot(selected = i);
+            return true;
+        }
+        return false;
+    }
+
+    void release() {
+        if (using) ctx.minecraft().options.keyUse.setDown(false);
+        if (original >= 0 && ctx.player() != null && ctx.player().getInventory().getSelectedSlot() == selected)
+            ctx.player().getInventory().setSelectedSlot(original);
+        selected = original = -1;
+        using = false;
+        eating = 0;
+    }
+
+    void reset() {
+        release();
+        cover = null;
+        cooldown = coverTicks = 0;
+    }
+
+    static boolean needFood(float health, float maxHealth, int hunger) {
+        return hunger < 20 && (hunger <= 16 || health < maxHealth);
+    }
+
+    private static boolean safeFood(ItemStack stack) {
+        return !stack.has(DataComponents.CUSTOM_NAME) && (Depot.food(stack) || stack.is(Items.APPLE)
+                || stack.is(Items.CARROT) || stack.is(Items.COOKED_RABBIT) || stack.is(Items.COOKED_MUTTON)
+                || stack.is(Items.COOKED_SALMON) || stack.is(Items.COOKED_COD) || stack.is(Items.PUMPKIN_PIE)
+                || stack.is(Items.MELON_SLICE) || stack.is(Items.BEETROOT));
+    }
+
+    boolean eat() {
+        var p = ctx.player();
+        if (!Baritone.settings().autoEat.value || ctx.minecraft().screen != null || p.containerMenu != p.inventoryMenu
+                || !needFood(p.getHealth(), p.getMaxHealth(), p.getFoodData().getFoodLevel())
+                || p.isUsingItem() && !using || using && !safeFood(p.getMainHandItem())) {
+            release();
+            return false;
+        }
+        if (using) {
+            if (++eating > 48 || !p.isUsingItem() && eating > 2) {
+                release();
+                return false;
+            }
+            return true;
+        }
+        if (ctx.minecraft().options.keyUse.isDown() || !select(Survival::safeFood)) return false;
+        ctx.playerController().syncHeldItem();
+        ctx.playerController().processRightClick(p, ctx.world(), InteractionHand.MAIN_HAND);
+        if (!p.isUsingItem()) {
+            release();
+            return false;
+        }
+        using = true;
+        ctx.minecraft().options.keyUse.setDown(true);
+        return true;
+    }
+
+    private boolean occluded(Vec3 from, Vec3 to) {
+        return ctx.world().clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
+                ctx.player())).getType() == HitResult.Type.BLOCK;
+    }
+
+    private boolean open(BlockPos pos) {
+        return ctx.world().hasChunkAt(pos) && MovementHelper.canWalkOn(ctx, pos.below())
+                && !MovementHelper.avoidWalkingInto(ctx.world().getBlockState(pos.below()))
+                && ctx.world().isEmptyBlock(pos) && ctx.world().isEmptyBlock(pos.above());
+    }
+
+    BlockPos shelter(List<Threats.Contact> enemies) {
+        var archer = enemies.stream().filter(Threats.Contact::ranged).findFirst().orElse(null);
+        if (archer == null) return null;
+        BlockPos best = null;
+        double cost = Double.POSITIVE_INFINITY;
+        var feet = ctx.playerFeet();
+        for (var candidate : BlockPos.betweenClosed(feet.offset(-6, 0, -6), feet.offset(6, 0, 6))) {
+            double length = candidate.distSqr(feet);
+            if (length < 1 || length >= cost || !open(candidate)) continue;
+            Vec3 at = Vec3.atBottomCenterOf(candidate);
+            if (enemies.stream().anyMatch(c -> c.distance(at) < (c.explosive() ? 7 : 4))) continue;
+            Vec3 bow = archer.now().add(0, 1.6, 0);
+            if (occluded(bow, at.add(0, 1.5, 0)) && occluded(bow, at.add(0, 0.6, 0))) {
+                cost = length;
+                best = candidate.immutable();
+            }
+        }
+        return best;
+    }
+
+    private boolean solid(ItemStack stack, BlockPos p) {
+        if (!(stack.getItem() instanceof BlockItem item) || stack.has(DataComponents.CUSTOM_NAME)
+                || item.getBlock() instanceof FallingBlock) return false;
+        var block = item.getBlock();
+        var state = block.defaultBlockState();
+        return !state.hasBlockEntity() && state.isCollisionShapeFullBlock(ctx.world(), p)
+                && !MovementHelper.avoidWalkingInto(state) && state.getFluidState().isEmpty();
+    }
+
+    boolean barrier(Threats.Contact creeper, int tick) {
+        var p = ctx.player();
+        if (!Baritone.settings().creeperCover.value || !Baritone.settings().allowPlace.value
+                || !p.onGround() || tick < cooldown || ctx.minecraft().screen != null || p.isUsingItem()) return false;
+        Vec3 foot = p.position().add(0, 0.18, 0);
+        Vec3 source = creeper.now().add(0, 0.35, 0);
+        double distance = foot.distanceTo(source);
+        if (distance > 5.2 || distance < 1.65 || occluded(foot, source)) return false;
+        if (cover == null) {
+            Vec3 line = source.subtract(foot).normalize();
+            for (double d = 0.85; d < Math.min(3, distance - 0.45); d += 0.2) {
+                BlockPos at = BlockPos.containing(foot.add(line.scale(d)));
+                if (at.getY() != ctx.playerFeet().getY() || !ctx.world().isEmptyBlock(at)
+                        || !ctx.world().getWorldBorder().isWithinBounds(at)
+                        || !ctx.world().getBlockState(at.below()).isCollisionShapeFullBlock(ctx.world(), at.below())
+                        || p.getBoundingBox().intersects(new AABB(at)) || !ctx.world().getEntities(p, new AABB(at)).isEmpty()) continue;
+                cover = at;
+                coverTicks = 0;
+                break;
+            }
+        }
+        if (cover == null || !ctx.world().isEmptyBlock(cover) || ++coverTicks > 10) {
+            cooldown = tick + 25;
+            return false;
+        }
+        Predicate<ItemStack> preferred = s -> Baritone.settings().acceptableThrowawayItems.value.contains(s.getItem()) && solid(s, cover);
+        if (!select(preferred) && !select(s -> solid(s, cover))) return false;
+        Vec3 top = Vec3.atBottomCenterOf(cover);
+        Rotation aim = RotationUtils.calcRotationFromVec3d(ctx.playerHead(), top, ctx.playerRotations());
+        bot.getLookBehavior().updateTarget(aim, true);
+        if (ctx.objectMouseOver() instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+                && hit.getDirection() == Direction.UP && hit.getBlockPos().equals(cover.below())) {
+            bot.getInputOverrideHandler().setInputForceState(Input.CLICK_RIGHT, true);
+            cooldown = tick + 25;
+        }
+        return true;
+    }
+
+    void endCover() {
+        cover = null;
+        if (!using) release();
+    }
+
+    boolean eating() { return using; }
+}

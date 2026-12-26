@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class SmokeClient {
     private static int ready;
     private static String last = "";
-    private static SmokeWalk walk;
+    private static volatile SmokeWalk walk;
     private static boolean done;
 
     public static void main(String[] args) throws Exception {
@@ -48,13 +48,13 @@ public final class SmokeClient {
                                     Object primary = provider.getClass().getMethod("getPrimaryBaritone").invoke(provider);
                                     Object mine = primary.getClass().getMethod("getMineProcess").invoke(primary);
                                     Object commands = primary.getClass().getMethod("getCommandManager").invoke(primary);
-                                    for (String cmd : new String[]{"mine", "queue", "depot", "memory", "guard", "routeinfo"}) {
+                                    for (String cmd : new String[]{"mine", "queue", "depot", "memory", "guard", "routeinfo", "push"}) {
                                         if (commands.getClass().getMethod("getCommand", String.class).invoke(commands, cmd) == null)
                                             throw new IllegalStateException("Missing command " + cmd);
                                     }
                                     System.out.println("SMOKE PASS title screen, commands, " + mine.getClass().getName());
                                     if (Boolean.getBoolean("moderntone.walk")) {
-                                        walk = new SmokeWalk(loader, client, screen, primary, commands);
+                                        walk = new SmokeWalk(loader, client, screen, commands, primary);
                                     } else {
                                         done = true;
                                         type.getMethod("method_1592").invoke(client);
@@ -71,7 +71,7 @@ public final class SmokeClient {
                         }
                     });
                 }
-                Thread.sleep(250);
+                Thread.sleep(walk == null ? 250 : 35);
             }
         } catch (Exception e) {
             e.printStackTrace();

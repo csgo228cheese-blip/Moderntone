@@ -73,6 +73,9 @@ public class Baritone implements IBaritone {
     private final InputOverrideHandler inputOverrideHandler;
 
     private final Expedition expedition;
+    private final PushProcess push;
+
+    public PushProcess push() { return push; }
 
     public Expedition expedition() {
         return expedition;
@@ -135,6 +138,7 @@ public class Baritone implements IBaritone {
 
         this.worldProvider = new WorldProvider(this);
         this.expedition = this.registerProcess(Expedition::new);
+        this.push = this.registerProcess(PushProcess::new);
         this.selectionManager = new SelectionManager(this);
         this.commandManager = new CommandManager(this);
     }

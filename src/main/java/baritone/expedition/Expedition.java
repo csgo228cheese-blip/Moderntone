@@ -40,6 +40,7 @@ public final class Expedition extends BaritoneProcessHelper {
     private final Depot depot;
     private final TaskQueue queue;
     private final Threats threats = new Threats();
+    private final Survival survivalActions;
     private TerrainMemory memory;
     private Object world;
     private int tick;
@@ -48,6 +49,7 @@ public final class Expedition extends BaritoneProcessHelper {
     private int retreatAt;
     private int retryAt;
     private boolean retreating;
+    private int shelteredUntil;
     private Goal ownGoal;
     private PathingCommandContext travelCommand;
     private String status = "Ожидание";
@@ -56,6 +58,7 @@ public final class Expedition extends BaritoneProcessHelper {
 
     public Expedition(Baritone baritone) {
         super(baritone);
+        survivalActions = new Survival(baritone);
         depot = new Depot(baritone);
         queue = new TaskQueue(baritone, depot);
     }
@@ -103,6 +106,7 @@ public final class Expedition extends BaritoneProcessHelper {
     }
 
     public void stop() {
+        survivalActions.reset();
         queue.stop();
         depot.stop();
         threats.clear();
@@ -110,7 +114,7 @@ public final class Expedition extends BaritoneProcessHelper {
         ownGoal = null;
         travelCommand = null;
         danger = null;
-        dangerUntil = scanAt = replanAt = retreatAt = retryAt = 0;
+        dangerUntil = scanAt = replanAt = retreatAt = retryAt = shelteredUntil = 0;
         status = "Ожидание";
     }
 
@@ -132,11 +136,11 @@ public final class Expedition extends BaritoneProcessHelper {
     @Override public boolean isTemporary() { return true; }
     @Override public double priority() { return -0.5; }
     @Override public String displayName0() { return status; }
-    @Override public void onLostControl() { /* DEFER yields to the normal job each tick. */ }
+    @Override public void onLostControl() { survivalActions.release(); }
 
     @Override
     public boolean isActive() {
-        return ctx.player() != null && ctx.player().isAlive() && (queue.running() || depot.active()
+        return ctx.player() != null && ctx.player().isAlive() && (queue.running() || depot.active() || survivalActions.eating()
                 || depot.failure() != null || ownGoal != null || retreating
                 || baritone.getPathingControlManager().hasOrdinaryTask());
     }
@@ -179,12 +183,13 @@ public final class Expedition extends BaritoneProcessHelper {
         var player = ctx.player();
         var path = baritone.getPathingBehavior();
         if (player.isFallFlying() || player.isPassenger() || baritone.getElytraProcess().isActive()) {
+            survivalActions.release();
             return new PathingCommand(null, DEFER);
         }
         boolean survival = !player.isCreative() && !player.isSpectator();
         boolean scan = tick >= scanAt;
         if (scan) {
-            scanAt = tick + 4;
+            scanAt = tick + 1;
             if (survival && Baritone.settings().smartMobs.value) threats.scan(ctx);
             else threats.clearContacts();
         }
@@ -193,30 +198,60 @@ public final class Expedition extends BaritoneProcessHelper {
         }
         var nearby = threats.nearby(player.position(), retreating);
         if (!nearby.isEmpty()) {
+            if (survivalActions.eating()) survivalActions.release();
             if (depot.inMenu()) depot.fail("Враг рядом со складом.");
+            var explosive = nearby.stream().filter(Threats.Contact::explosive)
+                    .min(java.util.Comparator.comparingDouble(c -> c.distance(player.position()) - (c.urgent() ? 5 : 0))).orElse(null);
+            if (explosive != null && (explosive.urgent() || explosive.distance(player.position()) < 4.5)) {
+                baritone.getInputOverrideHandler().clearAllKeys();
+                if (survivalActions.barrier(explosive, tick)) {
+                    if (ownGoal != null) release();
+                    retreating = true;
+                    announce("Закрываю ноги от взрыва.");
+                    return new PathingCommand(null, REQUEST_PAUSE);
+                }
+            }
+            survivalActions.endCover();
             if (!retreating || scan && player.hurtTime > 0) {
                 if (Baritone.settings().rememberTerrain.value) {
                     memory.danger(BlockPos.containing(nearby.getFirst().now()).asLong(), System.currentTimeMillis());
                 }
             }
-            if (retreating && calcFailed) retryAt = tick + 20;
+            if (retreating && calcFailed) {
+                release();
+                retryAt = tick + 2;
+            }
             if (tick < retryAt) return hold("Путь отхода перекрыт. Повтор через секунду.");
             if (!retreating || tick >= retreatAt || ownGoal == null || ownGoal.isInGoal(ctx.playerFeet())) {
                 retreating = true;
                 retreatAt = tick + 20;
+                if (explosive == null) {
+                    BlockPos cover = survivalActions.shelter(nearby);
+                    if (cover != null) {
+                        shelteredUntil = tick + 38;
+                        return travel(new GoalBlock(cover), "Укрываюсь от стрел.");
+                    }
+                }
                 double distance = nearby.stream().mapToDouble(Threats.Contact::radius).max().orElse(4) + 3;
                 BlockPos[] positions = nearby.stream().map(c -> BlockPos.containing(c.predicted())).toArray(BlockPos[]::new);
                 return travel(new GoalRunAway(distance, positions), "Отхожу от мобов.");
             }
             return travel(ownGoal, "Отхожу от мобов.");
         }
+        survivalActions.endCover();
         if (retreating) {
+            if (tick < shelteredUntil && ownGoal instanceof GoalBlock && !calcFailed) {
+                if (!ownGoal.isInGoal(ctx.playerFeet())) return travelCommand;
+                baritone.getInputOverrideHandler().clearAllKeys();
+                return new PathingCommand(null, REQUEST_PAUSE);
+            }
             release();
             retreating = false;
             retryAt = 0;
         }
 
         int hunger = player.getFoodData().getFoodLevel();
+        if (survival && !depot.inMenu() && survivalActions.eat()) return hold("Ем для восстановления.");
         if (survival && Baritone.settings().survivalGuard.value && player.getHealth() <= 6 && !depot.inMenu()) {
             return hold("Мало здоровья. Восстановите больше 6 HP для продолжения.");
         }

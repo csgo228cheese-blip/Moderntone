@@ -761,6 +761,12 @@ public final class Settings {
     /** Pause at low health or critical hunger. */
     public final Setting<Boolean> survivalGuard = new Setting<>(true);
 
+    /** Eat ordinary safe food when hungry or healing during an active job. */
+    public final Setting<Boolean> autoEat = new Setting<>(true);
+
+    /** Place a solid block at foot height when a creeper is about to explode. */
+    public final Setting<Boolean> creeperCover = new Setting<>(true);
+
     /** Persist successful ground steps and danger points for this world. */
     public final Setting<Boolean> rememberTerrain = new Setting<>(true);
 
@@ -773,7 +779,7 @@ public final class Settings {
     /** Maximum turn per axis in degrees per tick. */
     public final Setting<Double> smoothTurnLimit = new Setting<>(24d);
 
-    /** Maximum first-person camera sway in degrees during ground navigation. Zero disables it. */
+    /** Strength of ground gaze excursions around the path, from 0 to 2. Zero disables excursions. */
     public final Setting<Double> cameraSway = new Setting<>(0.9d);
 
     /** Fractional route cost variation per destination. */

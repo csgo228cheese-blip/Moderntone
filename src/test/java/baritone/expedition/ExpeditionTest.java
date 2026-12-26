@@ -29,6 +29,14 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class ExpeditionTest {
+    @Test
+    public void foodIsReservedUntilItCanHelp() {
+        assertFalse(Survival.needFood(5, 20, 20));
+        assertFalse(Survival.needFood(20, 20, 19));
+        assertTrue(Survival.needFood(14, 20, 19));
+        assertTrue(Survival.needFood(20, 20, 16));
+    }
+
     @Rule public TemporaryFolder temp = new TemporaryFolder();
 
     @Test

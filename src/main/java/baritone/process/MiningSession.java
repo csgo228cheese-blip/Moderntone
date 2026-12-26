@@ -1,0 +1,176 @@
+/*
+ * This file is part of Baritone.
+ *
+ * Baritone is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * Baritone is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with Baritone.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package baritone.process;
+
+import baritone.Baritone;
+import baritone.api.utils.*;
+import baritone.pathing.movement.MovementHelper;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.state.BlockState;
+
+import java.util.*;
+
+/** One uninterrupted reach and break, independent of the order of asynchronous scans. */
+final class MiningSession {
+    private final Baritone bot;
+    private final IPlayerContext ctx;
+    private BlockPos target, last, before;
+    private int age, misses, timeout;
+    private boolean held, warned;
+    private Rotation aim;
+
+    MiningSession(Baritone bot) {
+        this.bot = bot;
+        ctx = bot.getPlayerContext();
+    }
+
+    BlockPos target() { return target; }
+
+    BlockPos completed(BlockOptionalMetaLookup filter) {
+        if (target == null || !ctx.world().hasChunkAt(target) || filter.has(ctx.world().getBlockState(target))) return null;
+        BlockPos finished = target;
+        before = last;
+        last = finished;
+        release(false);
+        return finished;
+    }
+
+    void release(boolean endStroke) {
+        target = null;
+        aim = null;
+        age = misses = 0;
+        if (endStroke) held = false;
+    }
+
+    void reset() {
+        release(true);
+        last = before = null;
+        warned = false;
+    }
+
+    static double cost(double distance, double yaw, double pitch, boolean adjacent) {
+        double angle = Math.abs(Rotation.normalizeYaw((float) yaw));
+        return distance + angle / 27 + Math.abs(pitch) / 55 + (angle > 95 ? 9 : 0) - (adjacent ? 2.6 : 0);
+    }
+
+    // Starting at the end of a run avoids sweeping left, then back across a gap.
+    static int runLength(BlockPos start, Set<BlockPos> visible) {
+        int longest = 1;
+        for (Direction side : Direction.values()) {
+            int n = 1;
+            while (n < 5 && visible.contains(start.relative(side, n))) n++;
+            longest = Math.max(longest, n);
+        }
+        return longest;
+    }
+
+    private boolean allowed(BlockPos p, BlockOptionalMetaLookup filter, List<BlockPos> excluded) {
+        if (p.equals(ctx.playerFeet().below()) || !ctx.world().hasChunkAt(p) || excluded.contains(p)
+                || p.distToCenterSqr(ctx.playerHead()) > 32) return false;
+        BlockState state = ctx.world().getBlockState(p);
+        return filter.has(state) && state.getDestroySpeed(ctx.world(), p) >= 0
+                && !MovementHelper.avoidBreaking(bot.bsi, p.getX(), p.getY(), p.getZ(), state);
+    }
+
+    private BlockPos choose(List<BlockPos> candidates, BlockOptionalMetaLookup filter, List<BlockPos> excluded) {
+        Rotation view = ctx.playerRotations();
+        double lowest = Double.POSITIVE_INFINITY;
+        BlockPos best = null;
+        Map<BlockPos, Rotation> visible = new LinkedHashMap<>();
+        int checked = 0;
+        for (BlockPos p : candidates) {
+            if (!allowed(p, filter, excluded)) continue;
+            boolean adjacent = last != null && last.distSqr(p) == 1;
+            if (++checked > 48 && !adjacent) continue;
+            RotationUtils.reachable(ctx, p).ifPresent(angle -> visible.put(p, angle));
+        }
+        for (var entry : visible.entrySet()) {
+            BlockPos p = entry.getKey();
+            Rotation angle = entry.getValue();
+            boolean adjacent = last != null && last.distSqr(p) == 1;
+            double score = cost(Math.sqrt(p.distToCenterSqr(ctx.playerHead())), angle.getYaw() - view.getYaw(),
+                    angle.getPitch() - view.getPitch(), adjacent);
+            if (!adjacent) score -= 1.15 * (runLength(p, visible.keySet()) - 1);
+            if (adjacent && before != null && p.subtract(last).equals(last.subtract(before))) score -= 1.25;
+            if (score < lowest) {
+                best = p;
+                lowest = score;
+            }
+        }
+        return best;
+    }
+
+    boolean work(List<BlockPos> candidates, BlockOptionalMetaLookup filter, List<BlockPos> excluded, BlockPos required) {
+        if (target == null) {
+            BlockPos next = required != null ? required : choose(candidates, filter, excluded);
+            if (next == null || !allowed(next, filter, excluded)) {
+                held = false;
+                return false;
+            }
+            held &= last != null && last.distSqr(next) <= 2;
+            target = next.immutable();
+        }
+        if (!allowed(target, filter, excluded)) {
+            release(true);
+            return false;
+        }
+        BlockState state = ctx.world().getBlockState(target);
+        // Keep the hand and the selected face stable for the whole break.
+        if (age == 0) {
+            MovementHelper.switchToBestToolFor(ctx, state);
+            if (!ctx.player().isCreative() && state.requiresCorrectToolForDrops()
+                    && !Baritone.settings().assumeExternalAutoTool.value
+                    && !ctx.player().getMainHandItem().isCorrectToolForDrops(state)) {
+                if (!warned) bot.getPathingBehavior().logDirect("Для добычи нужен подходящий инструмент на панели.");
+                warned = true;
+                return true;
+            }
+            warned = false;
+            double speed = state.getDestroyProgress(ctx.player(), ctx.world(), target);
+            timeout = 100 + (int) Math.clamp(2 / Math.max(speed, 0.0001), 0, 1200);
+        }
+        if (++age > timeout) {
+            excluded.add(target);
+            bot.getPathingBehavior().logDirect("Нет прогресса добычи, пропускаю " + target);
+            release(true);
+            return false;
+        }
+        boolean onTarget = ctx.isLookingAt(target);
+        if (!onTarget && (aim == null || age % 4 == 0)) {
+            aim = RotationUtils.reachable(ctx, target).orElse(null);
+        }
+        if (!onTarget && aim == null) {
+            if (++misses <= 5) {
+                if (held) bot.getInputOverrideHandler().holdMining(target);
+                return true;
+            }
+            release(true);
+            return false;
+        }
+        misses = 0;
+        // Continue through the face toward its centre instead of snapping to a stop on the edge.
+        if (onTarget) {
+            held = true;
+            if (aim == null) aim = ctx.playerRotations();
+        }
+        bot.getLookBehavior().updateTarget(aim, true);
+        if (held) bot.getInputOverrideHandler().holdMining(target);
+        return true;
+    }
+}

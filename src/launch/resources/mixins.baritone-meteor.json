@@ -8,7 +8,6 @@
     "defaultRequire": 1
   },
   "client": [
-    "MixinCamera",
     "MixinChunkArray",
     "MixinClientChunkProvider",
     "MixinClientPlayerEntity",

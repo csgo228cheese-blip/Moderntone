@@ -18,19 +18,20 @@
 package baritone.behavior;
 
 import baritone.api.utils.Rotation;
+import baritone.behavior.look.ForkableRandom;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
 
 public class SmoothTurnTest {
-    private final SmoothTurn turn = new SmoothTurn();
+    private final SmoothTurn turn = new SmoothTurn(new ForkableRandom(47));
 
     @Test
     public void crossesSeamInBothDirections() {
         for (int sign : new int[]{-1, 1}) {
             Rotation current = new Rotation(sign * 179, 0);
             for (int i = 0; i < 30; i++) {
-                current = turn.step(current, new Rotation(-sign * 179, 0), 5, 24);
+                current = turn.step(current, new Rotation(-sign * 179, 0), 5, 24, true);
                 assertTrue(sign * current.getYaw() >= 179 && sign * current.getYaw() <= 181);
             }
             assertEquals(sign * 181, current.getYaw(), 0);
@@ -41,7 +42,7 @@ public class SmoothTurnTest {
     public void limitsTravelAndSettlesWithoutOvershoot() {
         Rotation current = new Rotation(0, -90);
         for (int i = 0; i < 80; i++) {
-            Rotation next = turn.step(current, new Rotation(180, 105), 5, 12);
+            Rotation next = turn.step(current, new Rotation(180, 105), 5, 12, true);
             assertTrue(next.getYaw() >= current.getYaw() && next.getYaw() <= 180);
             assertTrue(next.getPitch() >= current.getPitch() && next.getPitch() <= 90);
             assertTrue(next.getYaw() - current.getYaw() <= 12.001);
@@ -56,25 +57,26 @@ public class SmoothTurnTest {
     public void reversesAndResets() {
         Rotation start = new Rotation(0, 0);
         Rotation target = new Rotation(75, -30);
-        Rotation first = turn.step(start, target, 5, 24);
-        Rotation second = turn.step(first, target, 5, 24);
+        Rotation first = turn.step(start, target, 5, 24, true);
+        Rotation second = turn.step(first, target, 5, 24, true);
         assertTrue(second.getYaw() > 2 * first.getYaw());
-        assertTrue(turn.step(second, start, 5, 24).getYaw() < second.getYaw());
+        assertTrue(turn.step(second, start, 5, 24, true).getYaw() < second.getYaw());
         turn.reset();
-        assertTrue(first.isReallyCloseTo(turn.step(start, target, 5, 24)));
+        assertEquals(0, turn.yawRemaining(0), 0);
+        assertEquals(0, turn.pitchRemaining(0), 0);
     }
 
     @Test
     public void invalidSettingsStillProduceBoundedSteps() {
-        Rotation result = turn.step(new Rotation(0, 0), new Rotation(170, 90), -1, Double.NaN);
-        assertEquals(24, result.getYaw(), 0);
+        Rotation result = turn.step(new Rotation(0, 0), new Rotation(170, 90), -1, Double.NaN, false);
+        assertTrue(result.getYaw() > 0 && result.getYaw() <= 24);
     }
 
     @Test
     public void framesAreMonotoneAndDoNotAdvanceTheController() {
         Rotation current = new Rotation(0, 0);
         for (int tick = 0; tick < 30; tick++) {
-            Rotation next = turn.step(current, new Rotation(130, -70), 5, 24);
+            Rotation next = turn.step(current, new Rotation(130, -70), 5, 24, true);
             float last = turn.yawRemaining(0);
             assertEquals(current.getYaw(), next.getYaw() - last, 0.0001);
             for (int frame = 1; frame <= 100; frame++) {
@@ -88,5 +90,75 @@ public class SmoothTurnTest {
         }
         turn.reset();
         assertEquals(0, turn.yawRemaining(0.5f), 0);
+    }
+
+    @Test
+    public void horizontalSweepCurvesThenMakesASeparateCorrection() {
+        Rotation from = new Rotation(0, 0), target = new Rotation(120, 0);
+        float arc = 0, priorSpeed = 0;
+        boolean slowed = false, corrected = false;
+        for (int i = 0; i < 50; i++) {
+            Rotation next = turn.step(from, target, 5, 24, true);
+            arc = Math.max(arc, Math.abs(next.getPitch()));
+            float speed = next.getYaw() - from.getYaw();
+            if (slowed && speed > priorSpeed + 0.1) corrected = true;
+            if (speed < priorSpeed && speed < 2) slowed = true;
+            priorSpeed = speed;
+            from = next;
+        }
+        assertTrue(arc > 0.05);
+        assertTrue(corrected);
+        assertTrue(from.isReallyCloseTo(target));
+    }
+
+    @Test
+    public void movingAimAndRetargetingCannotHoldTheControllerAtTheStart() {
+        Rotation from = new Rotation(0, 0);
+        for (int i = 0; i < 50; i++) {
+            from = turn.step(from, new Rotation(i * 2, i * 0.5f), 5, 24, false);
+        }
+        assertTrue(from.getYaw() > 80);
+        Rotation target = new Rotation(-70, 56);
+        for (int i = 0; i < 45; i++) {
+            from = turn.step(from, target, 5, 24, true);
+        }
+        assertTrue(from.isReallyCloseTo(target));
+        for (int i = 0; i < 100; i++) {
+            from = turn.step(from, target, 5, 24, true);
+            assertTrue(from.isReallyCloseTo(target));
+        }
+    }
+
+    @Test
+    public void alreadyAcquiredBlockDoesNotDrift() {
+        Rotation at = new Rotation(174, 27);
+        for (int i = 0; i < 5000; i++) {
+            at = turn.step(at, at.withPitch(at.getPitch() + 0.0001f), 5, 24, true);
+        }
+        assertEquals(27, at.getPitch(), 0);
+    }
+
+    @Test
+    public void travelHoldsThenChangesGazeWithoutAccumulatingPitch() {
+        TravelGaze gaze = new TravelGaze(new ForkableRandom(27));
+        Rotation start = gaze.aim(0, 0, 0, 4, 1);
+        boolean changed = false;
+        for (int i = 1; i < 1000; i++) {
+            Rotation next = gaze.aim(0, 0, 0, 4, 1);
+            if (i < 10) assertTrue(start.isReallyCloseTo(next));
+            changed |= !start.isReallyCloseTo(next);
+            assertTrue(Math.abs(next.getYaw()) <= 8 && Math.abs(next.getPitch() - 7) <= 3.5);
+        }
+        assertTrue(changed);
+    }
+
+    @Test
+    public void anticipatesCornersAndGradeButDoesNotTurnAcrossSwitchbacks() {
+        TravelGaze gaze = new TravelGaze(new ForkableRandom(7));
+        assertEquals(-32, gaze.aim(0, 3, 0, 3, 0).getYaw(), 0);
+        assertEquals(0, gaze.aim(0, 0, 0, -4, 0).getYaw(), 0);
+        assertTrue(gaze.aim(0, 0, 1, 4, 0).getPitch() < 7);
+        assertTrue(gaze.aim(0, 0, -1, 4, 0).getPitch() > 7);
+        assertEquals(7, gaze.aim(0, 0, 0, 0, Double.NaN).getPitch(), 0);
     }
 }

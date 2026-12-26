@@ -53,16 +53,8 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     private Rotation prevRotation;
 
     private final AimProcessor processor;
-    private final SmoothTurn turn = new SmoothTurn();
-    private final CameraMotion motion = new CameraMotion(new ForkableRandom());
-
-    public float cameraYawOffset(float partial) {
-        return motion.yaw(partial);
-    }
-
-    public float cameraPitchOffset(float partial) {
-        return motion.pitch(partial);
-    }
+    private final SmoothTurn turn = new SmoothTurn(new ForkableRandom());
+    private final TravelGaze gaze = new TravelGaze(new ForkableRandom());
 
     public float yawRemaining(float partial) {
         return turn.yawRemaining(partial);
@@ -103,8 +95,10 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     public void onPlayerUpdate(PlayerUpdateEvent event) {
 
         if (event.getState() == EventState.PRE) {
-            if (!smoothGround()) turn.reset();
-            updateCameraMotion();
+            if (!smoothGround()) {
+                turn.reset();
+                gaze.reset();
+            }
         }
         if (this.target == null) {
             return;
@@ -118,10 +112,13 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
                 }
 
                 this.prevRotation = new Rotation(ctx.player().getYRot(), ctx.player().getXRot());
-                Rotation actual = this.processor.peekRotation(this.target.rotation);
+                Rotation actual;
                 if (smoothGround()) {
-                    actual = turn.step(prevRotation, actual, Baritone.settings().smoothLookTicks.value,
-                            Baritone.settings().smoothTurnLimit.value);
+                    Rotation goal = groundGoal(this.target, prevRotation);
+                    actual = turn.step(prevRotation, goal, Baritone.settings().smoothLookTicks.value,
+                            Baritone.settings().smoothTurnLimit.value, this.target.blockInteract);
+                } else {
+                    actual = this.processor.peekRotation(this.target.rotation);
                 }
                 ctx.player().setYRot(actual.getYaw());
                 ctx.player().setXRot(actual.getPitch());
@@ -175,7 +172,7 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
     @Override
     public void onWorldEvent(WorldEvent event) {
         turn.reset();
-        motion.reset();
+        gaze.reset();
         prevRotation = null;
         smoothYawBuffer.clear();
         smoothPitchBuffer.clear();
@@ -183,19 +180,24 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
         this.target = null;
     }
 
-    private void updateCameraMotion() {
-        Settings settings = Baritone.settings();
+    private Rotation groundGoal(Target request, Rotation current) {
         var player = ctx.player();
-        if (!settings.smoothLook.value || settings.freeLook.value || player.isFallFlying()
-                || player.isPassenger() || player.isSleeping() || !player.isAlive()
-                || ctx.minecraft().screen != null) {
-            motion.reset();
-            return;
+        var executor = baritone.getPathingBehavior().getCurrent();
+        // An unchanged pitch is the movement API's signal that vertical aim is free.
+        // Never reinterpret an explicit look, a placement or a reachable block face.
+        if (request.blockInteract || request.rotation.getPitch() != current.getPitch()
+                || player.isUsingItem() || player.isShiftKeyDown() || executor == null
+                || !baritone.getPathingBehavior().isPathing()) {
+            gaze.reset();
+            return request.rotation;
         }
-        boolean active = target != null ? target.mode == Target.Mode.CLIENT : baritone.getPathingBehavior().isPathing();
-        boolean focused = (target != null && target.blockInteract) || player.isUsingItem() || player.isShiftKeyDown();
-        double distance = player.onGround() ? Math.hypot(player.getX() - player.xo, player.getZ() - player.zo) : 0;
-        motion.tick(settings.cameraSway.value, active, focused, distance);
+        var points = executor.getPath().positions();
+        int index = Math.min(points.size() - 1, executor.getPosition() + 4);
+        if (index < 0) return request.rotation;
+        var point = points.get(index);
+        return gaze.aim(request.rotation.getYaw(), point.getX() + 0.5 - player.getX(),
+                point.getY() - player.getY(), point.getZ() + 0.5 - player.getZ(),
+                Baritone.settings().cameraSway.value);
     }
 
     private boolean smoothGround() {
