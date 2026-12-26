@@ -65,17 +65,19 @@ public final class BlockBreakHelper {
             if (breakDelayTimer > 0) breakDelayTimer--;
             return;
         }
-        // Keep the stroke down across adjacent faces, without hitting unrelated blocks in between.
-        if (expected != null && !ctx.isLookingAt(expected)) return;
-        if (wasHitting && expected != null && !expected.equals(breaking)) stopBreakingBlock();
+        // Aim time counts towards the normal post-break delay.
         if (breakDelayTimer > 0) {
             breakDelayTimer--;
             return;
         }
+        // Keep the stroke down across adjacent faces, without hitting unrelated blocks in between.
+        if (expected != null && !ctx.isLookingAt(expected)) return;
+        if (wasHitting && expected != null && !expected.equals(breaking)) stopBreakingBlock();
         HitResult trace = ctx.objectMouseOver();
         boolean isBlockTrace = trace != null && trace.getType() == HitResult.Type.BLOCK;
 
         if (isBlockTrace) {
+            boolean continuing = wasHitting;
             ctx.playerController().setHittingBlock(wasHitting);
             if (!wasHitting && (!held || expected == null)) {
                 ctx.playerController().syncHeldItem();
@@ -85,9 +87,12 @@ public final class BlockBreakHelper {
                 if (ctx.playerController().onPlayerDamageBlock(((BlockHitResult) trace).getBlockPos(), ((BlockHitResult) trace).getDirection())) {
                     ctx.player().swing(InteractionHand.MAIN_HAND);
                 }
-                if (ctx.playerController().hasBrokenBlock()) { // block broken this tick
+                if (continuing && ctx.playerController().hasBrokenBlock()) { // no delay for a one-tick break
                     // break delay timer only applies for multi-tick block breaks like vanilla
-                    breakDelayTimer = BaritoneAPI.getSettings().blockBreakSpeed.value - BASE_BREAK_DELAY;
+                    int configured = Math.max(0, BaritoneAPI.getSettings().blockBreakSpeed.value - BASE_BREAK_DELAY);
+                    var controller = (IPlayerControllerMP) ctx.minecraft().gameMode;
+                    // Respect a shorter cooldown supplied by a compatible mining mod.
+                    breakDelayTimer = configured == 5 ? Math.clamp(controller.getDestroyDelay(), 0, configured) : configured;
                     // must reset controller's destroy delay to prevent the client from delaying itself unnecessarily
                     ((IPlayerControllerMP) ctx.minecraft().gameMode).setDestroyDelay(0);
                 }

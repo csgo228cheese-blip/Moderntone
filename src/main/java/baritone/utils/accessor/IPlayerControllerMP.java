@@ -29,5 +29,7 @@ public interface IPlayerControllerMP {
 
     void callSyncCurrentPlayItem();
 
+    int getDestroyDelay();
+
     void setDestroyDelay(int destroyDelay);
 }

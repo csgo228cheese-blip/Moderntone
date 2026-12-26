@@ -168,7 +168,7 @@ public interface MovementHelper extends ActionCosts, Helper {
         FluidState fluidState = state.getFluidState();
         if (!fluidState.isEmpty()) {
             if (fluidState.getType().getAmount(fluidState) != 8) {
-                return NO;
+                return block == Blocks.WATER ? MAYBE : NO;
             } else {
                 return MAYBE;
             }
@@ -207,8 +207,13 @@ public interface MovementHelper extends ActionCosts, Helper {
 
         FluidState fluidState = state.getFluidState();
         if (!fluidState.isEmpty()) {
-            if (isFlowing(x, y, z, state, bsi)) {
-                return false;
+            if (isFlowing(x, y, z, state, bsi) && !fluidState.isSource()) {
+                // A shallow stream on solid ground is traversable. Never assume a
+                // current is safe support for a fall or a deep-water crossing.
+                var floor = bsi.get0(x, y - 1, z);
+                return block == Blocks.WATER && !Baritone.settings().assumeWalkOnWater.value
+                        && bsi.get0(x, y + 1, z).isAir() && canWalkOnBlockState(floor) == YES
+                        && isBlockNormalCube(floor) && !avoidWalkingInto(floor);
             }
             // Everything after this point has to be a special case as it relies on the water not being flowing, which means a special case is needed.
             if (Baritone.settings().assumeWalkOnWater.value) {
@@ -403,6 +408,11 @@ public interface MovementHelper extends ActionCosts, Helper {
             return false;
         }
         return canWalkOnPosition(bsi, x, y, z, state);
+    }
+
+    static boolean stalagmite(BlockState state) {
+        return state.is(Blocks.POINTED_DRIPSTONE) && state.getValue(PointedDripstoneBlock.TIP_DIRECTION) == Direction.UP
+                && state.getFluidState().isEmpty();
     }
 
     static Ternary canWalkOnBlockState(BlockState state) {
@@ -609,6 +619,7 @@ public interface MovementHelper extends ActionCosts, Helper {
             }
             double result = 1 / strVsBlock;
             result += context.breakBlockAdditionalCost;
+            if (stalagmite(state)) result += 14; // prefer a short jump or detour to breaking the tip
             result *= mult;
             if (includeFalling) {
                 BlockState above = context.get(x, y + 1, z);

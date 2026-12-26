@@ -19,6 +19,8 @@ package baritone.utils;
 
 import baritone.Baritone;
 import baritone.api.utils.IPlayerContext;
+import baritone.api.utils.RayTraceUtils;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.phys.BlockHitResult;
@@ -44,12 +46,19 @@ public class BlockPlaceHelper {
         if (!rightClickRequested || ctx.player().isHandsBusy() || mouseOver == null || mouseOver.getType() != HitResult.Type.BLOCK) {
             return;
         }
+        BlockHitResult hit = (BlockHitResult) mouseOver;
+        var support = ctx.world().getBlockState(hit.getBlockPos());
+        if (support.isAir() || support.getShape(ctx.world(), hit.getBlockPos()).isEmpty()) return;
+        var ray = RayTraceUtils.rayTraceTowards(ctx.player(), ctx.playerRotations(), ctx.playerController().getBlockReachDistance());
+        if (!(ray instanceof BlockHitResult live) || live.getType() != HitResult.Type.BLOCK
+                || !live.getBlockPos().equals(hit.getBlockPos()) || live.getDirection() != hit.getDirection()) return;
         rightClickTimer = Baritone.settings().rightClickSpeed.value - BASE_PLACE_DELAY;
         for (InteractionHand hand : InteractionHand.values()) {
-            if (ctx.playerController().processRightClickBlock(ctx.player(), ctx.world(), hand, (BlockHitResult) mouseOver) == InteractionResult.SUCCESS) {
+            if (ctx.playerController().processRightClickBlock(ctx.player(), ctx.world(), hand, live).consumesAction()) {
                 ctx.player().swing(hand);
                 return;
             }
+            if (ctx.player().getItemInHand(hand).getItem() instanceof BlockItem) return;
             if (!ctx.player().getItemInHand(hand).isEmpty() && ctx.playerController().processRightClick(ctx.player(), ctx.world(), hand) == InteractionResult.SUCCESS) {
                 return;
             }

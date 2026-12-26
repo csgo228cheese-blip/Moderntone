@@ -125,8 +125,26 @@ public abstract class Movement implements IMovement, MovementHelper {
     public MovementStatus update() {
         ctx.player().getAbilities().flying = false;
         currentState = updateState(currentState);
-        if (MovementHelper.isLiquid(ctx, ctx.playerFeet()) && ctx.player().position().y < dest.y + 0.6) {
-            currentState.setInput(Input.JUMP, true);
+        BetterBlockPos feet = ctx.playerFeet();
+        if (MovementHelper.isLiquid(ctx, feet) && ctx.player().getY() < dest.y + 0.6) {
+            boolean wading = MovementHelper.isWater(ctx, feet) && dest.y <= feet.y
+                    && !ctx.player().isUnderWater() && !MovementHelper.isWater(ctx, feet.above())
+                    && MovementHelper.canWalkOn(ctx, feet.below()) && !MovementHelper.isLiquid(ctx, feet.below());
+            boolean swim = !wading && src.y == dest.y && ctx.player().isInWater()
+                    && MovementHelper.isWater(ctx, dest) && MovementHelper.isWater(ctx, dest.below())
+                    && Baritone.settings().sprintInWater.value && Baritone.settings().allowSprint.value
+                    && ctx.player().getFoodData().getFoodLevel() > 6 && ctx.player().getAirSupply() > 90
+                    && currentState.getStatus() == MovementStatus.RUNNING
+                    && Boolean.TRUE.equals(currentState.getInputStates().get(Input.MOVE_FORWARD))
+                    && !currentState.getTarget().hasToForceRotations();
+            if (swim) {
+                currentState.setInput(Input.SPRINT, true);
+                currentState.setInput(Input.JUMP, ctx.player().getY() < dest.y - (ctx.player().isSwimming() ? 0.39 : 0.94));
+                if (!ctx.player().isSwimming() && !ctx.player().isUnderWater()) currentState.setInput(Input.SNEAK, true);
+                currentState.getTarget().getRotation().ifPresent(r -> currentState.setTarget(new MovementState.MovementTarget(
+                        r.withPitch(ctx.player().getY() < dest.y - 0.25 ? -12f : 3f), false)));
+            } else if (!wading) currentState.setInput(Input.JUMP, true);
+            else if (dest.y <= src.y) currentState.setInput(Input.JUMP, false);
         }
         if (ctx.player().isInWall()) {
             ctx.getSelectedBlock().ifPresent(pos -> MovementHelper.switchToBestToolFor(ctx, BlockStateInterface.get(ctx, pos)));
@@ -278,7 +296,8 @@ public abstract class Movement implements IMovement, MovementHelper {
             return toPlaceCached;
         }
         List<BlockPos> result = new ArrayList<>();
-        if (positionToPlace != null && !MovementHelper.canWalkOn(bsi, positionToPlace.x, positionToPlace.y, positionToPlace.z)) {
+        if (positionToPlace != null && !(dest.y > src.y && MovementHelper.stalagmite(bsi.get0(positionToPlace)))
+                && !MovementHelper.canWalkOn(bsi, positionToPlace.x, positionToPlace.y, positionToPlace.z)) {
             result.add(positionToPlace);
         }
         toPlaceCached = result;

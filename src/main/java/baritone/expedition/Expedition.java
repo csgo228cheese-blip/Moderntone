@@ -197,8 +197,10 @@ public final class Expedition extends BaritoneProcessHelper {
             return ownGoal == null ? new PathingCommand(null, DEFER) : travelCommand;
         }
         var nearby = threats.nearby(player.position(), retreating);
+        if (!nearby.isEmpty() && survivalActions.eating()) survivalActions.release();
+        if (survival && !depot.inMenu() && Baritone.settings().smartMobs.value && survivalActions.defend(nearby, tick))
+            return hold("Закрываюсь щитом.");
         if (!nearby.isEmpty()) {
-            if (survivalActions.eating()) survivalActions.release();
             if (depot.inMenu()) depot.fail("Враг рядом со складом.");
             var explosive = nearby.stream().filter(Threats.Contact::explosive)
                     .min(java.util.Comparator.comparingDouble(c -> c.distance(player.position()) - (c.urgent() ? 5 : 0))).orElse(null);

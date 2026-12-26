@@ -6,7 +6,10 @@ param(
     [switch]$Minimal,
     [switch]$Walk,
     [switch]$ReuseClient,
-    [switch]$GuardOnly
+    [switch]$GuardOnly,
+    [switch]$TerrainOnly,
+    [switch]$SpeedMine,
+    [switch]$WaterOnly
 )
 $ErrorActionPreference = 'Stop'
 $profilePath = Join-Path $PolyMC "instances/$Instance"
@@ -25,6 +28,10 @@ if ($ReuseClient) {
 $classes = New-Item -ItemType Directory "$run/probe"
 $mods = New-Item -ItemType Directory "$run/mods"
 New-Item -ItemType Directory "$run/shaderpacks" | Out-Null
+if ($SpeedMine -and $Minimal) {
+    Get-ChildItem -LiteralPath "$profilePath/minecraft/mods" -File -Filter '*.jar' |
+        Where-Object { $_.Name -match '^(meteor-client|fabric-api)-' } | Copy-Item -Destination $mods.FullName
+}
 if (!$Minimal) {
     # Suppress shader download popups in the disposable profile.
     New-Item -ItemType Directory -Force "$run/config/euphoria_patcher" | Out-Null
@@ -66,6 +73,9 @@ $launch = @(
     '-Xmx4G -Duser.language=en'
     if ($Walk) { '-Dmoderntone.walk=true' }
     if ($GuardOnly) { '-Dmoderntone.guardOnly=true' }
+    if ($WaterOnly) { '-Dmoderntone.waterOnly=true' }
+    if ($TerrainOnly -or $WaterOnly) { '-Dmoderntone.terrainOnly=true' }
+    if ($SpeedMine) { '-Dmoderntone.speedMine=true' }
     "-cp `"$cp`" SmokeClient"
     "--username SmokeTest --version 1.21.11 --gameDir . --assetsDir `"$assets`" --assetIndex $assetIndex"
     '--uuid 00000000000000000000000000000001 --accessToken offline --versionType release --width 854 --height 480'
@@ -77,7 +87,7 @@ if (!$client.WaitForExit(300000)) {
     $client.Kill()
     throw "Title screen timeout. See $run/out.txt"
 }
-$expected = if ($Walk) { 'SMOKE PASS survival' } else { 'SMOKE PASS title screen' }
+$expected = if ($Walk) { 'SMOKE PASS terrain' } else { 'SMOKE PASS title screen' }
 if ($client.ExitCode -ne 0 -or !(Select-String -Quiet -LiteralPath "$run/out.txt" -SimpleMatch $expected) -or (Test-Path "$run/crash-reports/*.txt")) {
     throw "Client did not pass startup check. Exit $($client.ExitCode). See $run/out.txt and $run/err.txt"
 }

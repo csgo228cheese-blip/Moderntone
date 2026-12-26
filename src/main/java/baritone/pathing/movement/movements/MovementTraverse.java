@@ -320,9 +320,6 @@ public class MovementTraverse extends Movement {
                             // but only if our attempted place is straight ahead
                             return state.setInput(Input.MOVE_FORWARD, true);
                         }
-                    } else if (ctx.playerRotations().isReallyCloseTo(state.getTarget().rotation)) {
-                        // well i guess theres something in the way
-                        return state.setInput(Input.CLICK_LEFT, true);
                     }
                     return state;
                 }
@@ -348,12 +345,9 @@ public class MovementTraverse extends Movement {
                 } else {
                     state.setTarget(new MovementState.MovementTarget(backToFace, true));
                 }
-                if (ctx.isLookingAt(goalLook)) {
+                if (ctx.isLookingAt(goalLook) && (ctx.player().isCrouching() || Baritone.settings().assumeSafeWalk.value)
+                        && goalLook.relative(((net.minecraft.world.phys.BlockHitResult) ctx.objectMouseOver()).getDirection()).equals(dest.below())) {
                     return state.setInput(Input.CLICK_RIGHT, true); // wait to right click until we are able to place
-                }
-                // Out.log("Trying to look at " + goalLook + ", actually looking at" + Baritone.whatAreYouLookingAt());
-                if (ctx.playerRotations().isReallyCloseTo(state.getTarget().rotation)) {
-                    state.setInput(Input.CLICK_LEFT, true);
                 }
                 return state;
             }

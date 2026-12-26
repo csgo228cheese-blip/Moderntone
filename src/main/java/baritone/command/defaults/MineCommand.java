@@ -17,7 +17,9 @@
 
 package baritone.command.defaults;
 
+import baritone.Baritone;
 import baritone.api.BaritoneAPI;
+import baritone.api.command.exception.CommandInvalidStateException;
 import baritone.api.IBaritone;
 import baritone.api.command.Command;
 import baritone.api.command.argument.IArgConsumer;
@@ -38,15 +40,28 @@ public class MineCommand extends Command {
 
     @Override
     public void execute(String label, IArgConsumer args) throws CommandException {
-        int quantity = args.getAsOrDefault(Integer.class, 0);
+        Integer prefix = args.getAsOrDefault(Integer.class, null);
         args.requireMin(1);
-        List<BlockOptionalMeta> boms = new ArrayList<>();
+        List<BlockOptionalMeta> blocks = new ArrayList<>();
+        List<Integer> counts = new ArrayList<>();
         while (args.hasAny()) {
-            boms.add(args.getDatatypeFor(ForBlockOptionalMeta.INSTANCE));
+            blocks.add(args.getDatatypeFor(ForBlockOptionalMeta.INSTANCE));
+            if (args.hasAny() && args.peekAsOrNull(Integer.class) != null) {
+                int count = args.getAs(Integer.class);
+                if (count <= 0 || prefix != null || counts.size() != blocks.size() - 1)
+                    throw new CommandInvalidStateException("Используйте #mine stone 64 oak_log 48");
+                counts.add(count);
+            }
         }
+        if (prefix != null && prefix < 0 || !counts.isEmpty() && counts.size() != blocks.size())
+            throw new CommandInvalidStateException("Укажите положительное количество для каждого блока");
         BaritoneAPI.getProvider().getWorldScanner().repack(ctx);
-        logDirect(String.format("Mining %s", boms.toString()));
-        baritone.getMineProcess().mine(quantity, boms.toArray(new BlockOptionalMeta[0]));
+        if (counts.isEmpty()) {
+            logDirect("Mining " + blocks);
+            baritone.getMineProcess().mine(prefix == null ? 0 : prefix, blocks.toArray(BlockOptionalMeta[]::new));
+        } else {
+            ((Baritone) baritone).getMineProcess().mineBatch(blocks, counts);
+        }
     }
 
     @Override
@@ -54,6 +69,7 @@ public class MineCommand extends Command {
         args.getAsOrDefault(Integer.class, 0);
         while (args.has(2)) {
             args.getDatatypeFor(ForBlockOptionalMeta.INSTANCE);
+            if (args.has(2) && args.peekAsOrNull(Integer.class) != null) args.getAs(Integer.class);
         }
         return args.tabCompleteDatatype(ForBlockOptionalMeta.INSTANCE);
     }
@@ -73,6 +89,8 @@ public class MineCommand extends Command {
                 "Also see the legitMine settings (see #set l legitMine).",
                 "",
                 "Usage:",
+                "> mine stone 64 grass_block 128 oak_log 48 - Separate inventory targets in order.",
+                "> mine 64 stone deepslate - One combined inventory target.",
                 "> mine diamond_ore - Mines all diamonds it can find."
         );
     }

@@ -223,8 +223,8 @@ public class MovementPillar extends Movement {
             }
 
 
-            state.setInput(Input.SNEAK, ctx.player().position().y > dest.getY() || ctx.player().position().y < src.getY() + 0.2D); // delay placement by 1 tick for ncp compatibility
-            // since (lower down) we only right click once player.isSneaking, and that happens the tick after we request to sneak
+            boolean interactive = ctx.world().getBlockState(src.below()).hasBlockEntity();
+            state.setInput(Input.SNEAK, interactive);
 
             double diffX = ctx.player().position().x - (dest.getX() + 0.5);
             double diffZ = ctx.player().position().z - (dest.getZ() + 0.5);
@@ -256,7 +256,9 @@ public class MovementPillar extends Movement {
                     state.setInput(Input.JUMP, false); // breaking is like 5x slower when you're jumping
                     state.setInput(Input.CLICK_LEFT, true);
                     blockIsThere = false;
-                } else if (ctx.player().isCrouching() && (ctx.isLookingAt(src.below()) || ctx.isLookingAt(src)) && ctx.player().position().y > dest.getY() + 0.1) {
+                } else if ((!interactive || ctx.player().isCrouching()) && ctx.isLookingAt(src.below())
+                        && ((net.minecraft.world.phys.BlockHitResult) ctx.objectMouseOver()).getDirection() == net.minecraft.core.Direction.UP
+                        && ctx.player().getY() > dest.getY() + 0.01) {
                     state.setInput(Input.CLICK_RIGHT, true);
                 }
             }

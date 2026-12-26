@@ -40,7 +40,8 @@ final class Survival {
     private final Baritone bot;
     private final IPlayerContext ctx;
     private int original = -1, selected = -1, eating, coverTicks, cooldown;
-    private boolean using;
+    private boolean using, defending;
+    private int defendUntil, resumeAt;
     private BlockPos cover;
 
     Survival(Baritone bot) {
@@ -65,7 +66,10 @@ final class Survival {
     }
 
     void release() {
-        if (using) ctx.minecraft().options.keyUse.setDown(false);
+        if (using || defending) ctx.minecraft().options.keyUse.setDown(false);
+        if (defending && ctx.player() != null && ctx.player().getUseItem().is(Items.SHIELD) && ctx.minecraft().gameMode != null)
+            ctx.minecraft().gameMode.releaseUsingItem(ctx.player());
+        defending = false;
         if (original >= 0 && ctx.player() != null && ctx.player().getInventory().getSelectedSlot() == selected)
             ctx.player().getInventory().setSelectedSlot(original);
         selected = original = -1;
@@ -76,7 +80,7 @@ final class Survival {
     void reset() {
         release();
         cover = null;
-        cooldown = coverTicks = 0;
+        cooldown = coverTicks = defendUntil = resumeAt = 0;
     }
 
     static boolean needFood(float health, float maxHealth, int hunger) {
@@ -155,6 +159,56 @@ final class Survival {
         var state = block.defaultBlockState();
         return !state.hasBlockEntity() && state.isCollisionShapeFullBlock(ctx.world(), p)
                 && !MovementHelper.avoidWalkingInto(state) && state.getFluidState().isEmpty();
+    }
+
+    private Vec3 incomingArrow() {
+        var player = ctx.player();
+        for (var arrow : ctx.world().getEntitiesOfClass(net.minecraft.world.entity.projectile.arrow.AbstractArrow.class,
+                player.getBoundingBox().inflate(20))) {
+            var velocity = arrow.getDeltaMovement();
+            if (arrow.getOwner() == player || velocity.lengthSqr() < 0.04) continue;
+            var start = arrow.position();
+            if (player.getBoundingBox().inflate(0.55).clip(start, start.add(velocity.scale(12))).isPresent()
+                    && !occluded(start, ctx.playerHead())) return start;
+        }
+        return null;
+    }
+
+    boolean defend(List<Threats.Contact> enemies, int tick) {
+        var p = ctx.player();
+        if (!Baritone.settings().autoShield.value || ctx.minecraft().screen != null || p.containerMenu != p.inventoryMenu
+                || !p.onGround() || p.isUsingItem() && !defending || tick < resumeAt) return false;
+        boolean off = p.getOffhandItem().is(Items.SHIELD);
+        if (!off && p.getInventory().getNonEquipmentItems().stream().noneMatch(s -> s.is(Items.SHIELD))) return false;
+        Vec3 threat = incomingArrow();
+        if (threat == null) {
+            var closest = enemies.stream().filter(c -> c.urgent() || c.distance(p.position()) <= (c.ranged() ? 16 : 3.6))
+                    .filter(c -> !occluded(ctx.playerHead(), c.now().add(0, 1, 0)))
+                    .min(java.util.Comparator.comparingDouble(c -> c.distance(p.position()) - (c.urgent() ? 10 : 0))).orElse(null);
+            if (closest != null) threat = closest.now().add(0, 1, 0);
+        }
+        if (defending && tick >= defendUntil) {
+            resumeAt = tick + 28;
+            return false;
+        }
+        if (threat == null && (!defending || tick + 13 < defendUntil)) return false;
+        InteractionHand hand = off ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+        if (!defending) {
+            if (ctx.minecraft().options.keyUse.isDown() || !off && !select(s -> s.is(Items.SHIELD))) return false;
+            ctx.playerController().syncHeldItem();
+            ctx.playerController().processRightClick(p, ctx.world(), hand);
+            if (!p.getUseItem().is(Items.SHIELD)) {
+                release();
+                return false;
+            }
+            defending = true;
+            defendUntil = tick + 22;
+        }
+        if (!p.getUseItem().is(Items.SHIELD)) return false;
+        ctx.minecraft().options.keyUse.setDown(true);
+        if (threat != null) bot.getLookBehavior().updateTarget(
+                RotationUtils.calcRotationFromVec3d(ctx.playerHead(), threat, ctx.playerRotations()), true);
+        return true;
     }
 
     boolean barrier(Threats.Contact creeper, int tick) {

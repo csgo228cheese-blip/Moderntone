@@ -764,6 +764,9 @@ public final class Settings {
     /** Eat ordinary safe food when hungry or healing during an active job. */
     public final Setting<Boolean> autoEat = new Setting<>(true);
 
+    /** Raise an available shield against a nearby attack during an active task. */
+    public final Setting<Boolean> autoShield = new Setting<>(true);
+
     /** Place a solid block at foot height when a creeper is about to explode. */
     public final Setting<Boolean> creeperCover = new Setting<>(true);
 
@@ -772,6 +775,13 @@ public final class Settings {
 
     /** Prefer reachable ore with low turn cost and keep the target until broken. */
     public final Setting<Boolean> smartMining = new Setting<>(true);
+
+    /** Only discard explicitly listed, unmodified spare stacks when a mining drop needs space. */
+    public final Setting<Boolean> autoDiscard = new Setting<>(false);
+    public final Setting<List<Item>> mineTrash = new Setting<>(new ArrayList<>());
+
+    /** Follow clear ground sections at continuous bearings between path nodes. */
+    public final Setting<Boolean> directWalking = new Setting<>(true);
 
     /** Anticipate ordinary flat turns on an open floor and slow down at right angles. */
     public final Setting<Boolean> anticipateTurns = new Setting<>(true);

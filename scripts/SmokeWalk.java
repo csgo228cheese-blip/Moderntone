@@ -20,18 +20,45 @@ final class SmokeWalk {
     private boolean down;
     private int strokes, firstOreGone = -1;
     private boolean protectedFeet;
+    private double lastX, lastZ;
+    private int oblique, firstCut = -1, lastCut, waterJumps;
+    private final Object jump, stepMemory;
+    private boolean unblocked;
+    private int swims, blocksRaised;
+    private boolean usedWater;
+    private boolean terrainDone;
+    private Exception terrainFailure;
     private int lowestFood = 20;
     private float lowestHealth = 20;
     private float healthAfterFood = -1;
 
     SmokeWalk(ClassLoader loader, Object client, Object screen, Object commands, Object primary) throws Exception {
         this.commands = commands;
+        stepMemory = call(call(primary, "getPathingBehavior"), "stepMemory");
         inputs = call(primary, "getInputOverrideHandler");
         var key = loader.loadClass("baritone.api.utils.input.Input");
         attack = key.getField("CLICK_LEFT").get(null);
         sneak = key.getField("SNEAK").get(null);
+        jump = key.getField("JUMP").get(null);
         forced = inputs.getClass().getMethod("isInputForcedDown", key);
         pos = loader.loadClass("net.minecraft.class_2338");
+        // The render loop can skip several ticks during chunk loading. Record short
+        // actions after every client tick, even if a single frame spans the whole stroke.
+        var bus = call(primary, "getGameEventHandler");
+        var listener = loader.loadClass("baritone.api.event.listener.IGameEventListener");
+        var probe = java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[]{listener}, (obj, m, args) -> {
+            if (m.getName().equals("onPostTick") && phase >= 11 && !terrainDone && terrainFailure == null) {
+                try {
+                    Object player = client.getClass().getField("field_1724").get(client);
+                    if (player != null) {
+                        int tick = player.getClass().getField("field_6012").getInt(player);
+                        terrainDone = terrain(client, player, tick - phaseStart, tick);
+                    }
+                } catch (Exception ex) { terrainFailure = ex; }
+            }
+            return null;
+        });
+        bus.getClass().getMethod("registerEventListener", listener).invoke(bus, probe);
         Object config = loader.loadClass("net.minecraft.class_7712").getField("field_40260").get(null);
         Object features = call(config, "comp_1011");
         Object rules = loader.loadClass("net.minecraft.class_1928").getConstructor(features.getClass()).newInstance(features);
@@ -65,6 +92,10 @@ final class SmokeWalk {
             call(client.getClass().getField("field_1729").get(client), "method_1610");
             startZ = currentZ;
             phaseStart = tick;
+            if (Boolean.getBoolean("moderntone.terrainOnly")) {
+                beginTerrain(player, tick);
+                return false;
+            }
             if (Boolean.getBoolean("moderntone.guardOnly")) {
                 beginGuard(player, tick);
                 return false;
@@ -136,6 +167,10 @@ final class SmokeWalk {
 
     private boolean fixture(Object client, Object player, int tick) throws Exception {
         int elapsed = tick - phaseStart;
+        if (phase >= 11) {
+            if (terrainFailure != null) throw terrainFailure;
+            return terrainDone;
+        }
         if (phase == 10) return ore(client, player, elapsed, tick);
         if (phase >= 6) return guard(client, player, elapsed, tick);
         if (elapsed < 35) return false;
@@ -303,6 +338,222 @@ final class SmokeWalk {
             System.out.printf("SMOKE food %d to %d, health %.1f to %.1f%n", lowestFood, food, lowestHealth, hp);
             execute("cancel");
             System.out.println("SMOKE PASS survival");
+            beginTerrain(player, tick);
+            return false;
+        }
+        phase++;
+        phaseStart = tick;
+        started = false;
+        return false;
+    }
+
+    private void checkSpeedMine(Object player, boolean enable) throws Exception {
+        if (!Boolean.getBoolean("moderntone.speedMine")) return;
+        var loader = player.getClass().getClassLoader();
+        Class<?> modules = loader.loadClass("meteordevelopment.meteorclient.systems.modules.Modules");
+        Object registry = modules.getMethod("get").invoke(null);
+        var type = loader.loadClass("meteordevelopment.meteorclient.systems.modules.player.SpeedMine");
+        Object module = modules.getMethod("get", Class.class).invoke(registry, type);
+        if (enable && !(boolean) call(module, "isActive")) call(module, "toggle");
+        if (!(boolean) call(module, "isActive")) throw new IllegalStateException("Speed Mine inactive");
+        System.out.println("SMOKE Speed Mine active " + call(type.getField("mode").get(module), "get"));
+    }
+
+    private void beginTerrain(Object player, int tick) throws Exception {
+        phase = 11;
+        if (Boolean.getBoolean("moderntone.waterOnly")) {
+            phase = 20;
+            phaseStart = tick;
+            send(player, "tp @s 140.5 -60 41.5 0 0");
+            return;
+        }
+        started = false;
+        phaseStart = tick;
+        send(player, "difficulty peaceful", "clear @s", "tp @s 10.5 -60 40.5 0 0");
+    }
+
+    private boolean empty(Object world, int x, int y, int z) throws Exception {
+        return (boolean) world.getClass().getMethod("method_22347", pos).invoke(world,
+                pos.getConstructor(int.class,int.class,int.class).newInstance(x,y,z));
+    }
+
+    private boolean terrain(Object client, Object player, int elapsed, int tick) throws Exception {
+        if (phase == 20 && elapsed == 10) send(player, "fill 138 -63 39 142 -61 55 bedrock",
+                "fill 138 -60 39 138 -60 55 bedrock", "fill 142 -60 39 142 -60 55 bedrock",
+                "fill 138 -60 39 142 -60 39 bedrock", "fill 138 -60 55 142 -60 55 bedrock",
+                "fill 139 -62 40 141 -60 54 water", "tp @s 140.5 -60 41.5 0 0");
+        if (elapsed < 25) return false;
+        if (elapsed > 310) throw new IllegalStateException("Timeout terrain " + phase);
+        Object world = client.getClass().getField("field_1687").get(client);
+        double px = (double) call(player, "method_23317"), pz = (double) call(player, "method_23321");
+        double py = (double) call(player, "method_23318");
+        if (tick % 20 == 0) System.out.printf("SMOKE terrain %d elapsed=%d pos=%.2f %.2f %.2f cobble=%d%n",
+                phase, elapsed, px, py, pz, count(player, "field_20412"));
+        if (!started) {
+            switch (phase) {
+                case 11 -> execute("goto 26 -60 47");
+                case 12 -> execute("goto 40 -60 48");
+                case 13 -> execute("goto 60 -60 46");
+                case 14 -> {
+                    checkSpeedMine(player, true);
+                    execute("mine stone");
+                }
+                case 15 -> execute("mine 64 stone");
+                case 18 -> execute("mine stone 3 spruce_log 2");
+                case 19 -> execute("goto 130 -57 40");
+                case 20 -> execute("goto 140 -60 54");
+                case 21 -> execute("goto 155 -60 54");
+                case 22 -> execute("goto 170 -60 55");
+                case 23 -> {
+                    execute("sel pos1 185 -60 43");
+                    execute("sel pos2 185 -60 43");
+                    execute("sel fill cobblestone");
+                }
+                case 24 -> execute("mine stone 8");
+                case 25 -> execute("goto 220 -54 46");
+                case 17 -> {
+                    call(stepMemory, "clear");
+                    execute("goto 110 -60 49");
+                }
+                case 16 -> {
+                    execute("set mineTrash gravel");
+                    execute("set autoDiscard true");
+                    execute("mine 65 stone");
+                }
+            }
+            started = true;
+            lastX = px;
+            lastZ = pz;
+        }
+        if (phase == 20 && tick % 20 == 0) System.out.println("SMOKE swim sprint=" + call(player,"method_5624") + " swimming=" + call(player,"method_5681") + " under=" + call(player,"method_5869"));
+        if (phase == 11) {
+            double dx = Math.abs(px - lastX), dz = Math.abs(pz - lastZ);
+            if (dx > 0.05 && dz / dx > 0.25 && dz / dx < 0.65) oblique++;
+            lastX = px;
+            lastZ = pz;
+            if (Math.hypot(px - 26.5, pz - 47.5) > 0.65) return false;
+            if (oblique < 15) throw new IllegalStateException("Grid walk " + oblique);
+            System.out.println("SMOKE oblique walk OK samples=" + oblique);
+            execute("cancel");
+            send(player, "tp @s 40.5 -60 40.5 0 0", "fill 39 -60 39 41 -58 49 bedrock",
+                    "fill 40 -59 40 40 -59 48 air", "fill 40 -60 40 40 -60 48 water", "fill 40 -58 40 40 -58 42 air");
+        } else if (phase == 12) {
+            if ((boolean) forced.invoke(inputs, jump)) waterJumps++;
+            if (pz < 48) return false;
+            if (waterJumps > 1) throw new IllegalStateException("Jumped in tunnel " + waterJumps);
+            System.out.println("SMOKE water tunnel OK jump samples=" + waterJumps);
+            execute("cancel");
+            send(player, "tp @s 60.5 -60 40.5 0 0", "fill 59 -60 39 61 -57 47 bedrock",
+                    "fill 60 -60 40 60 -58 46 air", "setblock 60 -60 43 pointed_dripstone[vertical_direction=up,thickness=tip]");
+        } else if (phase == 13) {
+            if (empty(world, 60, -60, 43)) throw new IllegalStateException("Broke dripstone");
+            if (pz < 46 || py > -59.9) return false;
+            System.out.println("SMOKE dripstone jump OK, tip intact");
+            execute("cancel");
+            send(player, "tp @s 80.5 -60 40.8 0 0", "clear @s",
+                    "give @s diamond_pickaxe[enchantments={efficiency:10}]", "give @s dirt 2240",
+                    "effect give @s haste 120 1 true", "fill 80 -59 42 80 -59 45 stone");
+            down = false;
+            strokes = 0;
+        } else if (phase == 14) {
+            boolean pressed = (boolean) forced.invoke(inputs, attack);
+            if (pressed && !down) strokes++;
+            down = pressed;
+            if (empty(world, 80, -59, 42) && firstCut < 0) firstCut = tick;
+            if (!empty(world, 80, -59, 45)) return false;
+            if (lastCut == 0) lastCut = tick;
+            if (tick - lastCut < 28) return false;
+            if (strokes != 1 || firstCut < 0 || lastCut - firstCut > 7 || pz > 41.2 || count(player,"field_20412") != 0)
+                throw new IllegalStateException("Full inventory or instant break failed: strokes=" + strokes + " span=" + (lastCut-firstCut) + " z=" + pz);
+            System.out.println("SMOKE full inventory and instant mining OK strokes=" + strokes + " span=" + (lastCut-firstCut));
+            execute("cancel");
+            send(player, "effect clear @s", "item replace entity @s weapon.mainhand with diamond_pickaxe",
+                    "kill @e[type=item]", "tp @s 90.5 -60 40.5 0 12",
+                    "item replace entity @s inventory.0 with cobblestone 63", "setblock 90 -60 44 stone");
+        } else if (phase == 15) {
+            if (count(player, "field_20412") != 64) return false;
+            System.out.println("SMOKE partial stack OK 63 to 64");
+            execute("cancel");
+            send(player, "tp @s 100.5 -60 40.5 0 12", "item replace entity @s inventory.1 with gravel 1", "setblock 100 -60 44 stone");
+        } else if (phase == 16) {
+            if (count(player, "field_20412") != 65) return false;
+            execute("cancel");
+            execute("set autoDiscard false");
+            checkSpeedMine(player, false);
+            System.out.println("SMOKE discard OK 64 to 65");
+            send(player, "tp @s 110.5 -60 40.5 0 0", "attribute @s minecraft:movement_speed base set 0");
+        } else if (phase == 17) {
+            if (!unblocked && (int) call(stepMemory, "size") > 0) {
+                if (pz > 41.0) throw new IllegalStateException("Expected no progress");
+                send(player, "attribute @s minecraft:movement_speed base set 0.1");
+                unblocked = true;
+            }
+            if (!unblocked || pz < 49) return false;
+            execute("cancel");
+            System.out.println("SMOKE stalled step OK replanned and resumed");
+            send(player, "clear @s", "give @s diamond_pickaxe", "give @s diamond_axe", "tp @s 120.5 -60 40.5 0 10",
+                    "fill 119 -60 43 121 -60 43 stone", "fill 119 -60 46 120 -60 46 spruce_log");
+        } else if (phase == 18) {
+            if (count(player, "field_20412") < 3 || count(player, "field_8684") < 2) return false;
+            execute("cancel");
+            System.out.println("SMOKE mine batch OK 3 stone drops and 2 logs");
+            send(player, "clear @s", "give @s cobblestone 16", "tp @s 130.5 -60 40.5 0 20");
+        } else if (phase == 19) {
+            if ((boolean) forced.invoke(inputs, sneak)) throw new IllegalStateException("Sneaking on pillar");
+            if (py < -57.01 || empty(world,130,-58,40) || !(boolean) call(player,"method_24828")) return false;
+            System.out.println("SMOKE pillar OK three placements without sneak");
+            execute("cancel");
+            send(player, "tp @s 140.5 -60 41.5 0 0");
+        } else if (phase == 20) {
+            if ((boolean) call(player, "method_5681")) swims++;
+            if (pz < 53) return false;
+            if (swims == 0) throw new IllegalStateException("No swimming pose");
+            System.out.println("SMOKE deep swim OK ticks=" + swims);
+            execute("cancel");
+            send(player, "tp @s 155.5 -60 40.5 0 0", "time set midnight", "difficulty normal",
+                    "item replace entity @s weapon.offhand with shield", "summon zombie 155.5 -60 43.5 {NoAI:1b,PersistenceRequired:1b}");
+        } else if (phase == 21) {
+            if ((boolean) call(player, "method_6039")) blocksRaised++;
+            if (blocksRaised < 5) return false;
+            execute("cancel");
+            System.out.println("SMOKE shield OK player blocking");
+            send(player, "kill @e[type=zombie]", "difficulty peaceful", "clear @s", "give @s water_bucket", "tp @s 170.5 -60 40.5 0 0");
+        } else if (phase == 22) {
+            if (elapsed == 30) send(player, "tp @s 170.5 -46 42.5 0 0");
+            if (elapsed <= 30) return false;
+            usedWater |= (boolean) call(player, "method_5799");
+            if (elapsed < 57 || !usedWater) return false;
+            if ((float) call(player, "method_6032") < 20) throw new IllegalStateException("Fall damage");
+            System.out.println("SMOKE fall rescue OK water and full health");
+            execute("cancel");
+            send(player, "clear @s", "give @s cobblestone 16", "tp @s 185.5 -60 40.5 0 10",
+                    "fill 184 -60 42 186 -60 44 bedrock", "setblock 185 -60 42 air",
+                    "setblock 185 -60 43 water");
+        } else if (phase == 23) {
+            if (pz > 41.2) throw new IllegalStateException("Unnecessary bridge");
+            if (count(player, "field_20412") != 15) return false;
+            Object block = world.getClass().getMethod("method_8320", pos).invoke(world,
+                    pos.getConstructor(int.class,int.class,int.class).newInstance(185,-60,43));
+            if (!block.toString().contains("minecraft:cobblestone")) throw new IllegalStateException("Missed source");
+            System.out.println("SMOKE source placement OK from initial position");
+            execute("cancel");
+            send(player, "clear @s", "tp @s 200.5 -49 40.5 0 10",
+                    "fill 188 -59 28 212 -50 52 stone", "fill 195 -49 43 205 -46 48 stone",
+                    "give @s diamond_pickaxe[enchantments={efficiency:10}]");
+        } else if (phase == 24) {
+            if (py < -49.1) throw new IllegalStateException("Dug into a lower layer despite accessible wall");
+            if (count(player, "field_20412") < 8) return false;
+            execute("cancel");
+            System.out.println("SMOKE dense stone OK collected eight at entry elevation");
+            send(player, "clear @s", "setblock 220 -55 40 bedrock", "setblock 220 -55 46 bedrock",
+                    "tp @s 220.5 -54 40.5 0 16", "give @s cobblestone 16");
+        } else {
+            if (py < -54.1) throw new IllegalStateException("Fell off bridge");
+            if (pz < 46) return false;
+            for (int z = 41; z <= 45; z++) if (empty(world, 220,-55,z)) throw new IllegalStateException("Bridge gap");
+            System.out.println("SMOKE bridge OK five supported blocks");
+            execute("cancel");
+            System.out.println("SMOKE PASS terrain");
             return true;
         }
         phase++;
@@ -327,7 +578,9 @@ final class SmokeWalk {
     }
 
     private void execute(String command) throws Exception {
+        long start = System.nanoTime();
         commands.getClass().getMethod("execute", String.class).invoke(commands, command);
+        if (command.startsWith("mine ")) System.out.printf("SMOKE dispatch %s %.2f ms%n", command, (System.nanoTime() - start) / 1e6);
     }
 
     private static Method method(Class<?> type, String name) {

@@ -257,6 +257,12 @@ public final class BlockOptionalMeta {
         }
     }
 
+    /** The first mine command otherwise loads every vanilla loot table on the client thread. */
+    public static void warmUpLootTables() {
+        CompletableFuture.runAsync(() -> ServerLevelStub.registryAccess.join())
+                .exceptionally(error -> { error.printStackTrace(); return null; });
+    }
+
     public static class ServerLevelStub extends ServerLevel {
         private static Minecraft client = Minecraft.getInstance();
         private static Unsafe unsafe = getUnsafe();

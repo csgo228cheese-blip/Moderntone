@@ -25,6 +25,7 @@ import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalXZ;
 import baritone.api.process.PathingCommand;
 import baritone.api.utils.BetterBlockPos;
+import baritone.api.utils.BlockOptionalMeta;
 import baritone.api.utils.Helper;
 import baritone.api.utils.PathCalculationResult;
 import baritone.api.utils.interfaces.IGoalRenderPos;
@@ -115,11 +116,16 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
             return;
         }
 
+        if (!startedLootLoad) {
+            startedLootLoad = true;
+            BlockOptionalMeta.warmUpLootTables();
+        }
         stepMemory.advance();
         baritone.expedition().updateWorld();
         expectedSegmentStart = pathStart();
         baritone.getPathingControlManager().preTick();
         tickPath();
+        rescue.tick(baritone, ctx);
         ticksElapsedSoFar++;
         dispatchEvents();
     }
@@ -130,6 +136,9 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior,
             event.setState(current.isSprinting());
         }
     }
+
+    private final FallRescue rescue = new FallRescue();
+    private boolean startedLootLoad;
 
     private void tickPath() {
         pausedThisTick = false;

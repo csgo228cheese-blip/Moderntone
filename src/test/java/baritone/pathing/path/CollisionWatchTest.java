@@ -21,6 +21,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CollisionWatchTest {
+    @Test
+    public void sweptFootprintIncludesNarrowCornersInEitherDirection() {
+        assertTrue(DirectWalk.crosses(0.5, 0.5, 6, 3, 0.39, 2, 2));
+        assertTrue(DirectWalk.crosses(6.5, 3.5, -6, -3, 0.39, 2, 2));
+        assertFalse(DirectWalk.crosses(0.5, 0.5, 6, 3, 0.39, 0, 3));
+    }
+
+    @Test
+    public void axisAlignedFootprintStopsAtEndpoints() {
+        assertTrue(DirectWalk.crosses(-3.5, 0.5, 0, 6, 0.39, -4, 6));
+        assertFalse(DirectWalk.crosses(-3.5, 0.5, 0, 6, 0.39, -4, 7));
+        assertFalse(DirectWalk.crosses(-3.5, 0.5, 0, 6, 0.39, -3, 2));
+        assertFalse(DirectWalk.crosses(-3.5, 0.5, -6, 0, 0.39, -2, 0));
+    }
+
     private final CollisionWatch watch = new CollisionWatch();
 
     @Test

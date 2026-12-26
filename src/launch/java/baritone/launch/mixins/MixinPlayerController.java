@@ -45,5 +45,9 @@ public abstract class MixinPlayerController implements IPlayerControllerMP {
 
     @Accessor("destroyDelay")
     @Override
+    public abstract int getDestroyDelay();
+
+    @Accessor("destroyDelay")
+    @Override
     public abstract void setDestroyDelay(int destroyDelay);
 }

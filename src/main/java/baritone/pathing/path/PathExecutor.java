@@ -63,6 +63,7 @@ public class PathExecutor implements IPathExecutor, Helper {
     private int pathPosition;
     private int ticksAway;
     private int ticksOnCurrent;
+    private int waitingForChunks, waitingForPlan;
     private Double currentMovementOriginalCostEstimate;
     private Integer costEstimateIndex;
     private boolean failed;
@@ -76,6 +77,7 @@ public class PathExecutor implements IPathExecutor, Helper {
 
     private boolean sprintNextTick;
     private IMovement detour;
+    private final DirectWalk direct = new DirectWalk();
     private final CollisionWatch collision = new CollisionWatch();
 
     public boolean requestDetour() {
@@ -117,7 +119,23 @@ public class PathExecutor implements IPathExecutor, Helper {
             }
         }
         BetterBlockPos whereAmI = ctx.playerFeet();
-        if (!movement.getValidPositions().contains(whereAmI)) {
+        int end = movement.safeToCancel() && behavior.stepMemory().size() == 0
+                ? direct.target(ctx, path, pathPosition) : -1;
+        if (end >= 0) {
+            int reached = whereAmI.equals(path.positions().get(end)) ? end
+                    : DirectWalk.reached(path, pathPosition, end, ctx.player().position());
+            if (reached > pathPosition) {
+                pathPosition = reached;
+                onChangeInPathPosition();
+                if (reached == end) {
+                    direct.reset();
+                    behavior.baritone.expedition().road(whereAmI);
+                    onTick();
+                    return true;
+                }
+                movement = (Movement) path.movements().get(pathPosition);
+            }
+        } else if (!movement.getValidPositions().contains(whereAmI)) {
             for (int i = 0; i < pathPosition && i < path.length(); i++) {//this happens for example when you lag out and get teleported back a couple blocks
                 if (((Movement) path.movements().get(i)).getValidPositions().contains(whereAmI)) {
                     int previousPos = pathPosition;
@@ -145,7 +163,7 @@ public class PathExecutor implements IPathExecutor, Helper {
             }
         }
         Tuple<Double, BlockPos> status = closestPathPos(path);
-        if (possiblyOffPath(status, MAX_DIST_FROM_PATH)) {
+        if (end < 0 && possiblyOffPath(status, MAX_DIST_FROM_PATH)) {
             ticksAway++;
             System.out.println("FAR AWAY FROM PATH FOR " + ticksAway + " TICKS. Current distance: " + status.getA() + ". Threshold: " + MAX_DIST_FROM_PATH);
             if (ticksAway > MAX_TICKS_AWAY) {
@@ -156,7 +174,7 @@ public class PathExecutor implements IPathExecutor, Helper {
         } else {
             ticksAway = 0;
         }
-        if (possiblyOffPath(status, MAX_MAX_DIST_FROM_PATH)) { // ok, stop right away, we're way too far.
+        if (end < 0 && possiblyOffPath(status, MAX_MAX_DIST_FROM_PATH)) { // ok, stop right away, we're way too far.
             logDebug("too far from path");
             cancel();
             return false;
@@ -204,11 +222,16 @@ public class PathExecutor implements IPathExecutor, Helper {
         if (pathPosition < path.movements().size() - 1) {
             IMovement next = path.movements().get(pathPosition + 1);
             if (!behavior.baritone.bsi.worldContainsLoadedChunk(next.getDest().x, next.getDest().z)) {
-                logDebug("Pausing since destination is at edge of loaded chunks");
+                if (++waitingForChunks >= 80 && movement.safeToCancel()) {
+                    behavior.stepMemory().remember(next, false);
+                    cancel();
+                    return true;
+                }
                 clearKeys();
                 return true;
             }
         }
+        waitingForChunks = 0;
         boolean canCancel = movement.safeToCancel();
         if (costEstimateIndex == null || costEstimateIndex != pathPosition) {
             costEstimateIndex = pathPosition;
@@ -236,11 +259,25 @@ public class PathExecutor implements IPathExecutor, Helper {
             return true;
         }
         if (shouldPause()) {
-            logDebug("Pausing since current best path is a backtrack");
-            clearKeys();
-            return true;
+            if (++waitingForPlan <= 40) {
+                clearKeys();
+                return true;
+            }
+        } else waitingForPlan = 0;
+        MovementStatus movementStatus;
+        if (end >= 0) {
+            var goal = Vec3.atBottomCenterOf(path.positions().get(end));
+            var rotation = ctx.playerRotations();
+            var direction = RotationUtils.calcRotationFromVec3d(ctx.playerHead(), goal, rotation);
+            behavior.baritone.getLookBehavior().updateTarget(direction.withPitch(rotation.getPitch()), false);
+            var input = behavior.baritone.getInputOverrideHandler();
+            input.clearAllKeys();
+            input.setInputForceState(Input.MOVE_FORWARD, true);
+            input.setInputForceState(Input.SPRINT, ctx.player().position().distanceToSqr(goal) > 2.25);
+            movementStatus = RUNNING;
+        } else {
+            movementStatus = movement.update();
         }
-        MovementStatus movementStatus = movement.update();
         if (movementStatus == UNREACHABLE || movementStatus == FAILED) {
             behavior.stepMemory().remember(movement, false);
             logDebug("Movement returns status " + movementStatus);
@@ -264,7 +301,12 @@ public class PathExecutor implements IPathExecutor, Helper {
                 cancel();
                 return true;
             }
-            sprintNextTick = shouldSprintNextTick();
+            if (end >= 0) {
+                var input = behavior.baritone.getInputOverrideHandler();
+                sprintNextTick = input.isInputForcedDown(Input.SPRINT) && Baritone.settings().allowSprint.value
+                        && ctx.player().getFoodData().getFoodLevel() > 6;
+                input.setInputForceState(Input.SPRINT, false);
+            } else sprintNextTick = shouldSprintNextTick();
             if (!sprintNextTick) {
                 ctx.player().setSprinting(false); // letting go of control doesn't make you stop sprinting actually
             }
@@ -611,19 +653,18 @@ public class PathExecutor implements IPathExecutor, Helper {
     private boolean stuckWalking(Movement movement, MovementStatus status) {
         var input = behavior.baritone.getInputOverrideHandler();
         var player = ctx.player();
-        boolean walking = status == RUNNING && player.horizontalCollision && player.onGround()
+        boolean walking = status == RUNNING && (player.onGround() || player.isInWater())
                 && (movement instanceof MovementTraverse || movement instanceof MovementDiagonal)
                 && movement.getSrc().y == movement.getDest().y && movement.safeToCancel()
-                && !player.isInWater() && !player.isInLava() && !player.onClimbable()
-                && input.isInputForcedDown(Input.MOVE_FORWARD)
-                && !input.isInputForcedDown(Input.SNEAK) && !input.isInputForcedDown(Input.JUMP)
+                && !player.isInLava() && !player.onClimbable() && !player.isUsingItem()
+                && ctx.minecraft().screen == null && !input.isInputForcedDown(Input.SNEAK)
                 && !input.isInputForcedDown(Input.CLICK_LEFT) && !input.isInputForcedDown(Input.CLICK_RIGHT);
         return collision.update(movement, walking, player.getX(), player.getZ());
     }
 
     private void onChangeInPathPosition() {
         clearKeys();
-        ticksOnCurrent = 0;
+        ticksOnCurrent = waitingForPlan = waitingForChunks = 0;
     }
 
     private void clearKeys() {
@@ -633,6 +674,7 @@ public class PathExecutor implements IPathExecutor, Helper {
     }
 
     private void cancel() {
+        direct.reset();
         clearKeys();
         behavior.baritone.getInputOverrideHandler().getBlockBreakHelper().stopBreakingBlock();
         pathPosition = path.length() + 3;

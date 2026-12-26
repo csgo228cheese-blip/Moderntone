@@ -313,9 +313,10 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
 
     private Optional<Placement> searchForPlacables(BuilderCalculationContext bcc, List<BlockState> desirableOnHotbar) {
         BetterBlockPos center = ctx.playerFeet();
-        for (int dx = -5; dx <= 5; dx++) {
-            for (int dy = -5; dy <= 1; dy++) {
-                for (int dz = -5; dz <= 5; dz++) {
+        int range = (int) Math.ceil(ctx.playerController().getBlockReachDistance());
+        for (int dx = -range; dx <= range; dx++) {
+            for (int dy = -range; dy <= range + 1; dy++) {
+                for (int dz = -range; dz <= range; dz++) {
                     int x = center.x + dx;
                     int y = center.y + dy;
                     int z = center.z + dz;
@@ -325,7 +326,16 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
                     }
                     BlockState curr = bcc.bsi.get0(x, y, z);
                     if (MovementHelper.isReplaceable(x, y, z, curr, bcc.bsi) && !valid(curr, desired, false)) {
-                        if (dy == 1 && bcc.bsi.get0(x, y + 1, z).getBlock() instanceof AirBlock) {
+                        if (desired.isAir() && curr.getBlock() instanceof LiquidBlock
+                                && !MovementHelper.possiblyFlowing(curr) && Baritone.settings().allowPlace.value) {
+                            for (var item : Baritone.settings().acceptableThrowawayItems.value) {
+                                if (!(item instanceof BlockItem material)) continue;
+                                var plug = material.getBlock().defaultBlockState();
+                                if (plug.getBlock() instanceof FallingBlock || !plug.isCollisionShapeFullBlock(ctx.world(), new BlockPos(x,y,z))) continue;
+                                var option = possibleToPlace(plug, x, y, z, bcc.bsi);
+                                if (option.isPresent()) return option;
+                                desirableOnHotbar.add(plug);
+                            }
                             continue;
                         }
                         desirableOnHotbar.add(desired);
@@ -367,9 +377,10 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
                 double placeX = placeAgainstPos.x + aabb.minX * placementMultiplier.x + aabb.maxX * (1 - placementMultiplier.x);
                 double placeY = placeAgainstPos.y + aabb.minY * placementMultiplier.y + aabb.maxY * (1 - placementMultiplier.y);
                 double placeZ = placeAgainstPos.z + aabb.minZ * placementMultiplier.z + aabb.maxZ * (1 - placementMultiplier.z);
-                Rotation rot = RotationUtils.calcRotationFromVec3d(RayTraceUtils.inferSneakingEyePosition(ctx.player()), new Vec3(placeX, placeY, placeZ), ctx.playerRotations());
+                boolean sneak = placeAgainstState.hasBlockEntity() || against.getAxis().isHorizontal();
+                Rotation rot = RotationUtils.calcRotationFromVec3d(sneak ? RayTraceUtils.inferSneakingEyePosition(ctx.player()) : ctx.playerHead(), new Vec3(placeX, placeY, placeZ), ctx.playerRotations());
                 Rotation actualRot = baritone.getLookBehavior().getAimProcessor().peekRotation(rot);
-                HitResult result = RayTraceUtils.rayTraceTowards(ctx.player(), actualRot, ctx.playerController().getBlockReachDistance(), true);
+                HitResult result = RayTraceUtils.rayTraceTowards(ctx.player(), actualRot, ctx.playerController().getBlockReachDistance(), sneak);
                 if (result != null && result.getType() == HitResult.Type.BLOCK && ((BlockHitResult) result).getBlockPos().equals(placeAgainstPos) && ((BlockHitResult) result).getDirection() == against.getOpposite()) {
                     OptionalInt hotbar = hasAnyItemThatWouldPlace(toPlace, result, actualRot);
                     if (hotbar.isPresent()) {
@@ -552,12 +563,15 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
         }
         List<BlockState> desirableOnHotbar = new ArrayList<>();
         Optional<Placement> toPlace = searchForPlacables(bcc, desirableOnHotbar);
-        if (toPlace.isPresent() && isSafeToCancel && ctx.player().onGround() && ticks <= 0) {
+        if (toPlace.isPresent() && isSafeToCancel && ctx.player().onGround()) {
+            if (ticks > 0) return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
             Rotation rot = toPlace.get().rot;
             baritone.getLookBehavior().updateTarget(rot, true);
             ctx.player().getInventory().setSelectedSlot(toPlace.get().hotbarSelection);
-            baritone.getInputOverrideHandler().setInputForceState(Input.SNEAK, true);
-            if ((ctx.isLookingAt(toPlace.get().placeAgainst) && ((BlockHitResult) ctx.objectMouseOver()).getDirection().equals(toPlace.get().side)) || ctx.playerRotations().isReallyCloseTo(rot)) {
+            boolean sneak = toPlace.get().side.getAxis().isHorizontal() || bcc.bsi.get0(toPlace.get().placeAgainst).hasBlockEntity();
+            baritone.getInputOverrideHandler().setInputForceState(Input.SNEAK, sneak);
+            if ((!sneak || ctx.player().isCrouching()) && ctx.isLookingAt(toPlace.get().placeAgainst)
+                    && ((BlockHitResult) ctx.objectMouseOver()).getDirection().equals(toPlace.get().side)) {
                 baritone.getInputOverrideHandler().setInputForceState(Input.CLICK_RIGHT, true);
             }
             return new PathingCommand(null, PathingCommandType.CANCEL_AND_SET_GOAL);

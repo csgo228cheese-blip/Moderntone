@@ -19,7 +19,7 @@ package baritone.pathing.path;
 
 import baritone.api.pathing.movement.IMovement;
 
-/** Count sustained collisions on one step, never ordinary slow progress. */
+/** Detect a stationary ground or wading step even when the client reports no collision, never ordinary slow progress. */
 final class CollisionWatch {
     private IMovement step;
     private double anchorX;
@@ -31,8 +31,8 @@ final class CollisionWatch {
         step = null;
     }
 
-    boolean update(IMovement current, boolean walkingIntoWall, double x, double z) {
-        if (!walkingIntoWall) {
+    boolean update(IMovement current, boolean expectProgress, double x, double z) {
+        if (!expectProgress) {
             reset();
             return false;
         }

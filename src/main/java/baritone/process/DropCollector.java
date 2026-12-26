@@ -28,6 +28,8 @@ import baritone.utils.PathingCommandContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.inventory.ClickType;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.*;
 
@@ -37,7 +39,7 @@ final class DropCollector {
     private final IPlayerContext ctx;
     private final Map<BlockPos, Integer> pending = new HashMap<>();
     private final Map<UUID, ItemEntity> drops = new LinkedHashMap<>();
-    private int clock, since, batch;
+    private int clock, since, nextDiscard;
     private boolean collecting;
     private PathingCommand route;
 
@@ -51,15 +53,16 @@ final class DropCollector {
         drops.clear();
         collecting = false;
         route = null;
-        batch = since = clock = 0;
+        since = clock = nextDiscard = 0;
     }
 
     void broken(BlockPos pos) {
         if (!Baritone.settings().mineScanDroppedItems.value || ctx.player().isCreative()) return;
         int wait = (int) Math.clamp(Baritone.settings().mineDropLoiterDurationMSThanksLouca.value / 50, 12, 100);
         pending.put(pos, clock + wait);
-        batch++;
     }
+
+    boolean collecting() { return collecting; }
 
     boolean busy() { return !drops.isEmpty() || !pending.isEmpty(); }
 
@@ -69,28 +72,61 @@ final class DropCollector {
         return Math.max(pending.size(), seen);
     }
 
-    void observe() {
+    boolean fits(ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        var inv = ctx.player().getInventory();
+        return inv.getFreeSlot() >= 0 || inv.getSlotWithRemainingSpace(stack) >= 0;
+    }
+
+    private boolean makeRoom(ItemStack wanted, BlockOptionalMetaLookup filter) {
+        var settings = Baritone.settings();
+        var player = ctx.player();
+        var menu = player.inventoryMenu;
+        var trash = settings.mineTrash.value;
+        if (!settings.autoDiscard.value || trash.isEmpty() || clock < nextDiscard
+                || !filter.has(wanted) || trash.contains(wanted.getItem())
+                || ctx.minecraft().screen != null || player.containerMenu != menu
+                || !menu.getCarried().isEmpty() || player.isUsingItem()) return false;
+        var stacks = player.getInventory().getNonEquipmentItems();
+        int slot = -1;
+        for (int i = 9; i < stacks.size(); i++) {
+            var stack = stacks.get(i);
+            if (!stack.isStackable() || filter.has(stack) || !trash.contains(stack.getItem())
+                    || !ItemStack.isSameItemSameComponents(stack, stack.getItem().getDefaultInstance())) continue;
+            if (slot < 0 || stack.getCount() < stacks.get(slot).getCount()) slot = i;
+        }
+        if (slot < 0) return false;
+        nextDiscard = clock + 40;
+        bot.getPathingBehavior().logDirect("Освобождаю слот для добычи, выбрасываю " + stacks.get(slot));
+        ctx.playerController().windowClick(menu.containerId, slot, 1, ClickType.THROW, player);
+        return fits(wanted);
+    }
+
+    void observe(BlockOptionalMetaLookup filter) {
         clock++;
         if (!Baritone.settings().mineScanDroppedItems.value) {
             reset();
             return;
         }
         pending.entrySet().removeIf(entry -> {
+            boolean found = false;
             for (var item : ctx.world().getEntitiesOfClass(ItemEntity.class, new AABB(entry.getKey()).inflate(1.25))) {
-                if (item.isAlive() && item.tickCount <= 20) drops.put(item.getUUID(), item);
+                if (!item.isAlive() || item.tickCount > 20 || item.getItem().isEmpty()) continue;
+                var stack = item.getItem();
+                if (filter.has(stack)) found = true;
+                if (fits(stack) || makeRoom(stack, filter)) drops.put(item.getUUID(), item);
             }
-            return entry.getValue() <= clock;
+            return found || entry.getValue() <= clock;
         });
-        drops.values().removeIf(item -> !item.isAlive() || item.getItem().isEmpty());
+        drops.values().removeIf(item -> !item.isAlive() || !fits(item.getItem()));
         if (!busy()) {
             collecting = false;
-            batch = 0;
             route = null;
         }
     }
 
-    PathingCommand collect(boolean force, boolean failed) {
-        if (!busy() || !collecting && !force && batch < 3) return null;
+    PathingCommand collect(boolean failed) {
+        if (!busy()) return null;
         if (!collecting) {
             collecting = true;
             since = clock;

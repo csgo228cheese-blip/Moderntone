@@ -73,7 +73,15 @@ public interface IPlayerContext {
         // this does not impact performance at all since we're not null checking constantly
         // if there is an exception, the only overhead is Java generating the exception object... so we can ignore it
         try {
-            if (world().getBlockState(feet).getBlock() instanceof SlabBlock) {
+            var state = world().getBlockState(feet);
+            // A sprint swimmer's feet are below the surface cell used by the path graph.
+            if (player().isInWater() && state.is(net.minecraft.world.level.block.Blocks.WATER)
+                    && world().getBlockState(feet.above()).is(net.minecraft.world.level.block.Blocks.WATER)
+                    && world().isEmptyBlock(feet.above(2))) return feet.above();
+            if (state.getBlock() instanceof SlabBlock
+                    || state.getBlock() instanceof net.minecraft.world.level.block.PointedDripstoneBlock
+                    && state.getValue(net.minecraft.world.level.block.PointedDripstoneBlock.TIP_DIRECTION) == net.minecraft.core.Direction.UP
+                    && player().getY() - feet.y >= 0.68) {
                 return feet.above();
             }
         } catch (NullPointerException ignored) {}

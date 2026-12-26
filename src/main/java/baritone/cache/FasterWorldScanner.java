@@ -124,19 +124,50 @@ public enum FasterWorldScanner implements IWorldScanner {
 
     private List<BlockPos> scanChunksInternal(IPlayerContext ctx, BlockOptionalMetaLookup lookup, List<ChunkPos> chunkPositions, int maxBlocks) {
         assert ctx.world() != null;
-        try {
-            // p -> scanChunkInternal(ctx, lookup, p)
-            Stream<BlockPos> posStream = chunkPositions.parallelStream().flatMap(p -> scanChunkInternal(ctx, lookup, p));
-            if (maxBlocks >= 0) {
-                // WARNING: this can be expensive if maxBlocks is large...
-                // see limit's javadoc
-                posStream = posStream.limit(maxBlocks);
+        if (maxBlocks < 0) return chunkPositions.stream().flatMap(p -> scanChunkInternal(ctx, lookup, p)).collect(Collectors.toList());
+        if (maxBlocks == 0) return new ArrayList<>();
+        var origin = ctx.playerFeet();
+        // Keep the best positions across chunk boundaries, independent of palette order.
+        java.util.function.ToDoubleFunction<ChunkPos> bound = chunk -> {
+            int dx = Math.max(0, Math.max(chunk.getMinBlockX() - origin.x, origin.x - chunk.getMaxBlockX()));
+            int dz = Math.max(0, Math.max(chunk.getMinBlockZ() - origin.z, origin.z - chunk.getMaxBlockZ()));
+            return dx * dx + dz * dz;
+        };
+        chunkPositions.sort(java.util.Comparator.comparingDouble(bound));
+        java.util.Comparator<BlockPos> order = java.util.Comparator.comparingDouble(p ->
+                baritone.process.MineProcess.workCost(origin, p));
+        var best = new java.util.PriorityQueue<BlockPos>(order.reversed());
+        java.util.function.Consumer<BlockPos> offer = p -> {
+            if (best.size() < maxBlocks) best.add(p);
+            else if (order.compare(p, best.peek()) < 0) {
+                best.poll();
+                best.add(p);
             }
-            return posStream.collect(Collectors.toList());
-        } catch (Exception e) {
-            e.printStackTrace();
-            throw e;
+        };
+        var source = ctx.world().getChunkSource();
+        for (var chunk : chunkPositions) {
+            double horizontal = bound.applyAsDouble(chunk);
+            if (best.size() == maxBlocks && horizontal > baritone.process.MineProcess.workCost(origin, best.peek())) break;
+            if (!source.hasChunk(chunk.x, chunk.z)) continue;
+            var loaded = source.getChunk(chunk.x, chunk.z, false);
+            if (loaded == null) continue;
+            var sections = loaded.getSections();
+            int center = Math.clamp((origin.y - loaded.getMinY()) >> 4, 0, sections.length - 1);
+            for (int offset = 0; offset < sections.length * 2; offset++) {
+                int index = center + (offset % 2 == 0 ? offset / 2 : -(offset + 1) / 2);
+                if (index < 0 || index >= sections.length) continue;
+                int low = loaded.getMinY() + index * 16;
+                if (best.size() == maxBlocks) {
+                    var nearestY = new BlockPos(origin.x, Math.clamp(origin.y, low, low + 15), origin.z);
+                    if (horizontal + baritone.process.MineProcess.workCost(origin, nearestY)
+                            > baritone.process.MineProcess.workCost(origin, best.peek())) continue;
+                }
+                visitSection(lookup, sections[index], offer, chunk.getMinBlockX(), low, chunk.getMinBlockZ());
+            }
         }
+        var sorted = new ArrayList<>(best);
+        sorted.sort(order);
+        return sorted;
     }
 
     private Stream<BlockPos> scanChunkInternal(IPlayerContext ctx, BlockOptionalMetaLookup lookup, ChunkPos pos) {
@@ -149,9 +180,11 @@ public enum FasterWorldScanner implements IWorldScanner {
         long chunkX = (long) pos.x << 4;
         long chunkZ = (long) pos.z << 4;
 
+        var loaded = chunkProvider.getChunk(pos.x, pos.z, false);
+        if (loaded == null) return Stream.empty();
         int playerSectionY = (ctx.playerFeet().y - ctx.world().getMinY()) >> 4;
 
-        return collectChunkSections(lookup, chunkProvider.getChunk(pos.x, pos.z, false), chunkX, chunkZ, playerSectionY).stream();
+        return collectChunkSections(lookup, loaded, chunkX, chunkZ, playerSectionY).stream();
     }
 
 
@@ -165,16 +198,16 @@ public enum FasterWorldScanner implements IWorldScanner {
         int j = playerSection;
         for (; i >= 0 || j < l; ++j, --i) {
             if (j < l) {
-                visitSection(lookup, sections[j], blocks, chunkX, chunkY + j * 16, chunkZ);
+                visitSection(lookup, sections[j], blocks::add, chunkX, chunkY + j * 16, chunkZ);
             }
             if (i >= 0) {
-                visitSection(lookup, sections[i], blocks, chunkX, chunkY + i * 16, chunkZ);
+                visitSection(lookup, sections[i], blocks::add, chunkX, chunkY + i * 16, chunkZ);
             }
         }
         return blocks;
     }
 
-    private void visitSection(BlockOptionalMetaLookup lookup, LevelChunkSection section, List<BlockPos> blocks, long chunkX, int sectionY, long chunkZ) {
+    private void visitSection(BlockOptionalMetaLookup lookup, LevelChunkSection section, java.util.function.Consumer<BlockPos> blocks, long chunkX, int sectionY, long chunkZ) {
         if (section == null || section.hasOnlyAir()) {
             return;
         }
@@ -194,7 +227,7 @@ public enum FasterWorldScanner implements IWorldScanner {
                 for (int x = 0; x < 16; ++x) {
                     for (int y = 0; y < 16; ++y) {
                         for (int z = 0; z < 16; ++z) {
-                            blocks.add(new BlockPos(
+                            blocks.accept(new BlockPos(
                                 (int) chunkX + x,
                                 sectionY + y,
                                 (int) chunkZ + z
@@ -223,7 +256,7 @@ public enum FasterWorldScanner implements IWorldScanner {
                 int value = (int) ((l >> offset) & maxEntryValue);
                 if (isInFilter[value]) {
                     //noinspection DuplicateExpressions
-                    blocks.add(new BlockPos(
+                    blocks.accept(new BlockPos(
                         (int) chunkX + ((idx & 255) & 15),
                         sectionY + (idx >> 8),
                         (int) chunkZ + ((idx & 255) >> 4)

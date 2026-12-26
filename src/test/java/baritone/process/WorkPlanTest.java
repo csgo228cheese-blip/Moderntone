@@ -80,6 +80,13 @@ public class WorkPlanTest {
         }
     }
 
+    @Test public void accessibleLayerBeatsDeepShaft() {
+        BlockPos start = new BlockPos(15, 80, -16);
+        assertTrue(MineProcess.workCost(start, start.east(9)) < MineProcess.workCost(start, start.below(5)));
+        assertTrue(MineProcess.workCost(start, start.east()) < MineProcess.workCost(start, start.west(10)));
+        assertTrue(MineProcess.workCost(start, start.below()) < MineProcess.workCost(start, start.east(20)));
+    }
+
     @Test public void prioritizesFrontOverCloserBlockBehind() {
         var center = BlockPos.ZERO;
         var row = Set.of(center, center.west(), center.east());

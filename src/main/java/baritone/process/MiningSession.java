@@ -40,6 +40,13 @@ final class MiningSession {
         ctx = bot.getPlayerContext();
     }
 
+    boolean hasNeighbor(List<BlockPos> nearby, BlockOptionalMetaLookup filter, List<BlockPos> excluded) {
+        return last != null && nearby.stream().anyMatch(p -> last.distSqr(p) <= 2
+                && allowed(p, filter, excluded) && RotationUtils.reachable(ctx, p).isPresent());
+    }
+
+    boolean inStroke() { return held; }
+
     BlockPos target() { return target; }
 
     BlockPos completed(BlockOptionalMetaLookup filter) {
@@ -88,6 +95,14 @@ final class MiningSession {
                 && !MovementHelper.avoidBreaking(bot.bsi, p.getX(), p.getY(), p.getZ(), state);
     }
 
+    private boolean hasOpenFace(BlockPos pos) {
+        for (Direction side : Direction.values()) {
+            var neighbor = pos.relative(side);
+            if (!ctx.world().getBlockState(neighbor).isCollisionShapeFullBlock(ctx.world(), neighbor)) return true;
+        }
+        return false;
+    }
+
     private BlockPos choose(List<BlockPos> candidates, BlockOptionalMetaLookup filter, List<BlockPos> excluded) {
         Rotation view = ctx.playerRotations();
         double lowest = Double.POSITIVE_INFINITY;
@@ -95,17 +110,27 @@ final class MiningSession {
         Map<BlockPos, Rotation> visible = new LinkedHashMap<>();
         int checked = 0;
         for (BlockPos p : candidates) {
-            if (!allowed(p, filter, excluded)) continue;
             boolean adjacent = last != null && last.distSqr(p) == 1;
-            if (++checked > 48 && !adjacent) continue;
+            if (checked >= 48 && !adjacent) continue;
+            if (!allowed(p, filter, excluded)) continue;
+            if (candidates.size() >= 32 && !hasOpenFace(p)) continue;
+            checked++;
             RotationUtils.reachable(ctx, p).ifPresent(angle -> visible.put(p, angle));
         }
+        boolean dense = candidates.size() >= 32;
         for (var entry : visible.entrySet()) {
             BlockPos p = entry.getKey();
             Rotation angle = entry.getValue();
             boolean adjacent = last != null && last.distSqr(p) == 1;
             double score = cost(Math.sqrt(p.distToCenterSqr(ctx.playerHead())), angle.getYaw() - view.getYaw(),
                     angle.getPitch() - view.getPitch(), adjacent);
+            if (dense) {
+                int depth = Math.max(0, ctx.playerFeet().getY() - p.getY());
+                score += 6 * depth * depth;
+                for (Direction side : Direction.values()) {
+                    if (visible.containsKey(p.relative(side))) score -= 0.35;
+                }
+            }
             if (!adjacent) score -= 1.15 * (runLength(p, visible.keySet()) - 1);
             if (adjacent && before != null && p.subtract(last).equals(last.subtract(before))) score -= 1.25;
             if (score < lowest) {
@@ -139,7 +164,9 @@ final class MiningSession {
                     && !ctx.player().getMainHandItem().isCorrectToolForDrops(state)) {
                 if (!warned) bot.getPathingBehavior().logDirect("Для добычи нужен подходящий инструмент на панели.");
                 warned = true;
-                return true;
+                excluded.add(target);
+                release(true);
+                return false;
             }
             warned = false;
             double speed = state.getDestroyProgress(ctx.player(), ctx.world(), target);

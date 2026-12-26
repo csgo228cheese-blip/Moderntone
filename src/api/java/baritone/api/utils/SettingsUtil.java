@@ -245,7 +245,7 @@ public class SettingsUtil {
         ),
         ITEM(
             Item.class,
-                str -> BuiltInRegistries.ITEM.get(Identifier.parse(str.trim())).map(Holder.Reference::value).orElse(null),
+                str -> BuiltInRegistries.ITEM.get(Identifier.parse(str.trim())).map(Holder.Reference::value).orElseThrow(() -> new IllegalArgumentException("Unknown item " + str)),
                 item -> BuiltInRegistries.ITEM.getKey(item).toString()
         ),
         LIST() {
