@@ -1,29 +1,6 @@
 diff --git a/src/api/java/baritone/api/utils/BlockOptionalMeta.java b/src/api/java/baritone/api/utils/BlockOptionalMeta.java
-index bd205d81..dc84cecd 100644
 --- a/src/api/java/baritone/api/utils/BlockOptionalMeta.java
 +++ b/src/api/java/baritone/api/utils/BlockOptionalMeta.java
-@@ -59,6 +59,7 @@ import net.minecraft.world.phys.Vec3;
- import sun.misc.Unsafe;
- 
- import javax.annotation.Nonnull;
-+import javax.annotation.Nullable;
- import java.lang.reflect.Field;
- import java.lang.reflect.Method;
- import java.util.*;
-@@ -286,10 +287,9 @@ public final class BlockOptionalMeta {
- 
-         @Override
-         public RegistryAccess registryAccess() {
--            // Loot tables are populated only by the reloaded server registries built
--            // in load(). A client RegistryAccess never receives them, so sourcing the
--            // holder from client.level made every block resolve to zero drops, which
--            // silently broke #mine item pickup (regression from PR #5058).
-+            if (client.level != null) {
-+                return client.level.registryAccess();
-+            }
-             return registryAccess.join();
-         }
- 
 @@ -311,22 +311,22 @@ public final class BlockOptionalMeta {
              // Simplified from {@link net.minecraft.server.WorldLoader#load()}
              CloseableResourceManager closeableResourceManager = new MultiPackResourceManager(
