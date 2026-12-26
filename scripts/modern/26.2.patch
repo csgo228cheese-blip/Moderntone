@@ -1,0 +1,482 @@
+diff --git a/src/api/java/baritone/api/utils/BlockOptionalMeta.java b/src/api/java/baritone/api/utils/BlockOptionalMeta.java
+index bd205d81..dc84cecd 100644
+--- a/src/api/java/baritone/api/utils/BlockOptionalMeta.java
++++ b/src/api/java/baritone/api/utils/BlockOptionalMeta.java
+@@ -59,6 +59,7 @@ import net.minecraft.world.phys.Vec3;
+ import sun.misc.Unsafe;
+ 
+ import javax.annotation.Nonnull;
++import javax.annotation.Nullable;
+ import java.lang.reflect.Field;
+ import java.lang.reflect.Method;
+ import java.util.*;
+@@ -286,10 +287,9 @@ public final class BlockOptionalMeta {
+ 
+         @Override
+         public RegistryAccess registryAccess() {
+-            // Loot tables are populated only by the reloaded server registries built
+-            // in load(). A client RegistryAccess never receives them, so sourcing the
+-            // holder from client.level made every block resolve to zero drops, which
+-            // silently broke #mine item pickup (regression from PR #5058).
++            if (client.level != null) {
++                return client.level.registryAccess();
++            }
+             return registryAccess.join();
+         }
+ 
+@@ -311,22 +311,22 @@ public final class BlockOptionalMeta {
+             // Simplified from {@link net.minecraft.server.WorldLoader#load()}
+             CloseableResourceManager closeableResourceManager = new MultiPackResourceManager(
+                 PackType.SERVER_DATA,
+-                List.of(ServerPacksSource.createVanillaPackSource().fullResources())
++                List.of(ServerPacksSource.createVanillaPackSource())
+             );
+             LayeredRegistryAccess<RegistryLayer> baseLayeredRegistry = RegistryLayer.createRegistryAccess();
+             List<Registry.PendingTags<?>> pendingTags = TagLoader.loadTagsForExistingRegistries(
+                 closeableResourceManager, baseLayeredRegistry.getLayer(RegistryLayer.STATIC)
+             );
+             List<HolderLookup.RegistryLookup<?>> worldGenRegistryLookupList = TagLoader.buildUpdatedLookups(
+-                baseLayeredRegistry.getAccessForLoading(RegistryLayer.WORLD),
++                baseLayeredRegistry.getAccessForLoading(RegistryLayer.WORLDGEN),
+                 pendingTags
+             );
+             LayeredRegistryAccess<RegistryLayer> layeredRegistryAccess = baseLayeredRegistry.replaceFrom(
+-                RegistryLayer.WORLD,
++                RegistryLayer.WORLDGEN,
+                 RegistryDataLoader.load(
+                     closeableResourceManager,
+                     worldGenRegistryLookupList,
+-                    RegistryDataLoader.WORLD_REGISTRIES,
++                    RegistryDataLoader.WORLDGEN_REGISTRIES,
+                     ForkJoinPool.commonPool()
+                 ).join()
+             );
+diff --git a/src/launch/java/baritone/launch/mixins/MixinClientPlayNetHandler.java b/src/launch/java/baritone/launch/mixins/MixinClientPlayNetHandler.java
+index 729e397f..1985b315 100644
+--- a/src/launch/java/baritone/launch/mixins/MixinClientPlayNetHandler.java
++++ b/src/launch/java/baritone/launch/mixins/MixinClientPlayNetHandler.java
+@@ -108,8 +108,8 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
+                         new ChunkEvent(
+                                 EventState.POST,
+                                 !packetIn.isSkippable() ? ChunkEvent.Type.POPULATE_FULL : ChunkEvent.Type.POPULATE_PARTIAL,
+-                                packetIn.x(),
+-                                packetIn.z()
++                                packetIn.getX(),
++                                packetIn.getZ()
+                         )
+                 );
+             }
+diff --git a/src/launch/java/baritone/launch/mixins/MixinClientPlayerEntity.java b/src/launch/java/baritone/launch/mixins/MixinClientPlayerEntity.java
+index ad4d0988..9fe1aa15 100644
+--- a/src/launch/java/baritone/launch/mixins/MixinClientPlayerEntity.java
++++ b/src/launch/java/baritone/launch/mixins/MixinClientPlayerEntity.java
+@@ -22,6 +22,7 @@ import baritone.api.IBaritone;
+ import baritone.api.event.events.PlayerUpdateEvent;
+ import baritone.api.event.events.SprintStateEvent;
+ import baritone.api.event.events.type.EventState;
++import baritone.api.utils.Rotation;
+ import baritone.behavior.LookBehavior;
+ import net.minecraft.client.player.LocalPlayer;
+ import net.minecraft.world.entity.player.Abilities;
+@@ -33,6 +34,7 @@ import org.spongepowered.asm.mixin.injection.Group;
+ import org.spongepowered.asm.mixin.injection.Inject;
+ import org.spongepowered.asm.mixin.injection.Redirect;
+ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
++import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+ 
+ import java.lang.invoke.MethodHandle;
+ import java.lang.invoke.MethodHandles;
+@@ -44,7 +46,26 @@ import java.lang.invoke.MethodType;
+  */
+ @Mixin(LocalPlayer.class)
+ public class MixinClientPlayerEntity {
+-    // From 26.3, getViewXRot and getViewYRot already interpolate the tick delta.
++    @Unique
++    private LookBehavior moderntone$look() {
++        IBaritone instance = BaritoneAPI.getProvider().getBaritoneForPlayer((LocalPlayer) (Object) this);
++        return instance == null ? null : (LookBehavior) instance.getLookBehavior();
++    }
++
++    @Inject(method = "getViewYRot", at = @At("RETURN"), cancellable = true)
++    private void moderntone$yaw(float partial, CallbackInfoReturnable<Float> cir) {
++        if (partial >= 1) return;
++        LookBehavior look = moderntone$look();
++        if (look != null) cir.setReturnValue(cir.getReturnValueF() - look.yawRemaining(partial));
++    }
++
++    @Inject(method = "getViewXRot", at = @At("RETURN"), cancellable = true)
++    private void moderntone$pitch(float partial, CallbackInfoReturnable<Float> cir) {
++        if (partial >= 1) return;
++        LookBehavior look = moderntone$look();
++        if (look != null) cir.setReturnValue(Rotation.clampPitch(cir.getReturnValueF() - look.pitchRemaining(partial)));
++    }
++
+     @Unique
+     private static final MethodHandle MAY_FLY = baritone$resolveMayFly();
+ 
+diff --git a/src/launch/java/baritone/launch/mixins/MixinMinecraft.java b/src/launch/java/baritone/launch/mixins/MixinMinecraft.java
+index 5762e05d..37455dbd 100644
+--- a/src/launch/java/baritone/launch/mixins/MixinMinecraft.java
++++ b/src/launch/java/baritone/launch/mixins/MixinMinecraft.java
+@@ -114,7 +114,7 @@ public class MixinMinecraft {
+             method = "tick",
+             at = @At(
+                     value = "INVOKE",
+-                    target = "Lnet/minecraft/client/player/LocalPlayer;sendChanges()V",
++                    target = "net/minecraft/client/multiplayer/ClientLevel.tickEntities()V",
+                     shift = At.Shift.AFTER
+             )
+     )
+diff --git a/src/launch/java/baritone/launch/mixins/MixinRenderPipelines.java b/src/launch/java/baritone/launch/mixins/MixinRenderPipelines.java
+index 4f07497a..f5a8a6e9 100644
+--- a/src/launch/java/baritone/launch/mixins/MixinRenderPipelines.java
++++ b/src/launch/java/baritone/launch/mixins/MixinRenderPipelines.java
+@@ -18,7 +18,7 @@
+ package baritone.launch.mixins;
+ 
+ import baritone.utils.accessor.IRenderPipelines;
+-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
++import com.mojang.blaze3d.pipeline.RenderPipeline;
+ import net.minecraft.client.renderer.RenderPipelines;
+ import org.spongepowered.asm.mixin.Final;
+ import org.spongepowered.asm.mixin.Mixin;
+diff --git a/src/launch/java/baritone/launch/mixins/MixinWorldRenderer.java b/src/launch/java/baritone/launch/mixins/MixinWorldRenderer.java
+index ee93e521..51bb7e3e 100644
+--- a/src/launch/java/baritone/launch/mixins/MixinWorldRenderer.java
++++ b/src/launch/java/baritone/launch/mixins/MixinWorldRenderer.java
+@@ -20,11 +20,13 @@ package baritone.launch.mixins;
+ import baritone.api.BaritoneAPI;
+ import baritone.api.IBaritone;
+ import baritone.api.event.events.RenderEvent;
++import com.mojang.blaze3d.buffers.GpuBufferSlice;
+ import com.mojang.blaze3d.resource.GraphicsResourceAllocator;
+ import com.mojang.blaze3d.vertex.PoseStack;
+-import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
++import net.minecraft.client.DeltaTracker;
+ import net.minecraft.client.renderer.LevelRenderer;
+ import net.minecraft.client.renderer.state.level.CameraRenderState;
++import org.joml.Matrix4fc;
+ import org.joml.Vector4f;
+ import org.spongepowered.asm.mixin.Mixin;
+ import org.spongepowered.asm.mixin.injection.At;
+@@ -42,11 +44,11 @@ public class MixinWorldRenderer {
+             method = "render",
+             at = @At("RETURN")
+     )
+-    private void onStartHand(final GraphicsResourceAllocator resourceAllocator, final boolean renderOutline, final CameraRenderState cameraState, final GpuBufferSlice terrainFog, final Vector4f fogColor, final boolean shouldRenderSky, final boolean consistentDepthRequired, final CallbackInfo ci) {
++    private void onStartHand(final GraphicsResourceAllocator allocator, final DeltaTracker deltaTracker, final boolean outline, final CameraRenderState camera, final Matrix4fc modelViewMatrix, final GpuBufferSlice fog, final Vector4f fogColor, final boolean sky, final CallbackInfo ci) {
+         for (IBaritone ibaritone : BaritoneAPI.getProvider().getAllBaritones()) {
+             PoseStack poseStack = new PoseStack();
+-            poseStack.mulPose(cameraState.viewRotationMatrix);
+-            ibaritone.getGameEventHandler().onRenderPass(new RenderEvent(cameraState.cameraEntityPartialTicks, poseStack, cameraState.projectionMatrix));
++            poseStack.mulPose(modelViewMatrix);
++            ibaritone.getGameEventHandler().onRenderPass(new RenderEvent(deltaTracker.getGameTimeDeltaPartialTick(false), poseStack, camera.projectionMatrix));
+         }
+     }
+ }
+diff --git a/src/main/java/baritone/command/ExampleBaritoneControl.java b/src/main/java/baritone/command/ExampleBaritoneControl.java
+index 12d9149f..82f1cc57 100644
+--- a/src/main/java/baritone/command/ExampleBaritoneControl.java
++++ b/src/main/java/baritone/command/ExampleBaritoneControl.java
+@@ -34,14 +34,13 @@ import baritone.behavior.Behavior;
+ import baritone.command.argument.ArgConsumer;
+ import baritone.command.argument.CommandArguments;
+ import baritone.command.manager.CommandManager;
+-import com.mojang.blaze3d.Blaze3D;
+ import net.minecraft.ChatFormatting;
+ import net.minecraft.network.chat.ClickEvent;
+ import net.minecraft.network.chat.Component;
+ import net.minecraft.network.chat.HoverEvent;
+ import net.minecraft.network.chat.MutableComponent;
++import net.minecraft.util.Util;
+ 
+-import java.net.URI;
+ import java.util.List;
+ import java.util.Locale;
+ import java.util.stream.Stream;
+@@ -97,7 +96,7 @@ public class ExampleBaritoneControl extends Behavior implements Helper {
+             return false;
+         } else if (msg.trim().equalsIgnoreCase("orderpizza")) {
+             try {
+-                Blaze3D.openUri(URI.create("https://www.dominos.com/en/pages/order/"));
++                Util.getPlatform().openUri("https://www.dominos.com/en/pages/order/");
+             } catch (Exception ignored) {}
+             return false;
+         }
+diff --git a/src/main/java/baritone/expedition/TerrainMemory.java b/src/main/java/baritone/expedition/TerrainMemory.java
+index d69bac90..1148d480 100644
+--- a/src/main/java/baritone/expedition/TerrainMemory.java
++++ b/src/main/java/baritone/expedition/TerrainMemory.java
+@@ -110,7 +110,7 @@ public final class TerrainMemory {
+         }
+         for (long packed : danger.keySet()) {
+             BlockPos center = BlockPos.of(packed);
+-            for (BlockPos p : BlockPos.withinBoxByManhattanDistance(center, 2, 1, 2)) {
++            for (BlockPos p : BlockPos.withinManhattan(center, 2, 1, 2)) {
+                 if (p.distSqr(center) <= 4) costs.discourage(BetterBlockPos.longHash(p.getX(), p.getY(), p.getZ()), 2.5);
+             }
+         }
+diff --git a/src/main/java/baritone/expedition/Threats.java b/src/main/java/baritone/expedition/Threats.java
+index ebaee5e4..b812e7e9 100644
+--- a/src/main/java/baritone/expedition/Threats.java
++++ b/src/main/java/baritone/expedition/Threats.java
+@@ -26,7 +26,7 @@ import baritone.utils.pathing.Favoring;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.world.entity.Mob;
+ import net.minecraft.world.entity.monster.Creeper;
+-import net.minecraft.world.entity.monster.Enderman;
++import net.minecraft.world.entity.monster.EnderMan;
+ import net.minecraft.world.entity.monster.Enemy;
+ import net.minecraft.world.entity.monster.RangedAttackMob;
+ import net.minecraft.world.entity.monster.spider.Spider;
+@@ -79,7 +79,7 @@ final class Threats {
+         boolean vulnerable = exposed(player.getHealth(), player.getArmorValue(), player.getFoodData().getFoodLevel());
+         ctx.entitiesStream().filter(e -> e instanceof Mob && e.isAlive() && e.distanceToSqr(player) <= 24 * 24)
+                 .map(e -> (Mob) e).filter(m -> m instanceof Enemy || m.getTarget() == player)
+-                .filter(m -> !(m instanceof Enderman ender) || ender.isCreepy())
++                .filter(m -> !(m instanceof EnderMan ender) || ender.isCreepy())
+                 .filter(m -> !(m instanceof ZombifiedPiglin) || m.isAggressive() || m.getTarget() == player)
+                 .filter(m -> !(m instanceof Spider) || m.isAggressive() || player.getLightLevelDependentMagicValue() < 0.5)
+                 .filter(m -> m instanceof Creeper && m.distanceToSqr(player) < 64 || player.hasLineOfSight(m))
+diff --git a/src/main/java/baritone/process/BuilderProcess.java b/src/main/java/baritone/process/BuilderProcess.java
+index 515bd36c..604d8e6f 100644
+--- a/src/main/java/baritone/process/BuilderProcess.java
++++ b/src/main/java/baritone/process/BuilderProcess.java
+@@ -530,7 +530,7 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
+             }
+             // build repeat time
+             layer = 0;
+-            origin = new BlockPos(origin.getX(), origin.getY(), origin.getZ()).offset(repeat);
++            origin = new BlockPos(origin).offset(repeat);
+             if (!Baritone.settings().buildRepeatSneaky.value) {
+                 schematic.reset();
+             }
+diff --git a/src/main/java/baritone/process/FarmProcess.java b/src/main/java/baritone/process/FarmProcess.java
+index da2ff2fd..fbb7f66a 100644
+--- a/src/main/java/baritone/process/FarmProcess.java
++++ b/src/main/java/baritone/process/FarmProcess.java
+@@ -21,8 +21,8 @@ import baritone.Baritone;
+ import baritone.api.BaritoneAPI;
+ import baritone.api.pathing.goals.Goal;
+ import baritone.api.pathing.goals.GoalBlock;
+-import baritone.api.pathing.goals.GoalComposite;
+ import baritone.api.pathing.goals.GoalGetToBlock;
++import baritone.api.pathing.goals.GoalComposite;
+ import baritone.api.process.IFarmProcess;
+ import baritone.api.process.PathingCommand;
+ import baritone.api.process.PathingCommandType;
+@@ -42,7 +42,16 @@ import net.minecraft.world.item.Item;
+ import net.minecraft.world.item.ItemStack;
+ import net.minecraft.world.item.Items;
+ import net.minecraft.world.level.Level;
+-import net.minecraft.world.level.block.*;
++import net.minecraft.world.level.block.AirBlock;
++import net.minecraft.world.level.block.BambooStalkBlock;
++import net.minecraft.world.level.block.Block;
++import net.minecraft.world.level.block.Blocks;
++import net.minecraft.world.level.block.BonemealableBlock;
++import net.minecraft.world.level.block.CactusBlock;
++import net.minecraft.world.level.block.CocoaBlock;
++import net.minecraft.world.level.block.CropBlock;
++import net.minecraft.world.level.block.NetherWartBlock;
++import net.minecraft.world.level.block.SugarCaneBlock;
+ import net.minecraft.world.level.block.state.BlockState;
+ import net.minecraft.world.phys.BlockHitResult;
+ import net.minecraft.world.phys.HitResult;
+@@ -258,7 +267,7 @@ public final class FarmProcess extends BaritoneProcessHelper implements IFarmPro
+             }
+             if (state.getBlock() instanceof BonemealableBlock) {
+                 BonemealableBlock ig = (BonemealableBlock) state.getBlock();
+-                if (ig.isValidBonemealTarget(ctx.world(), pos, state, BonemealSource.INTERACTION) && ig.isBonemealSuccess(ctx.world(), ctx.world().getRandom(), pos, state, BonemealSource.INTERACTION)) {
++                if (ig.isValidBonemealTarget(ctx.world(), pos, state) && ig.isBonemealSuccess(ctx.world(), ctx.world().getRandom(), pos, state)) {
+                     bonemealable.add(pos);
+                 }
+             }
+diff --git a/src/main/java/baritone/utils/BlockBreakHelper.java b/src/main/java/baritone/utils/BlockBreakHelper.java
+index 7cdf289e..e2f9b9c0 100644
+--- a/src/main/java/baritone/utils/BlockBreakHelper.java
++++ b/src/main/java/baritone/utils/BlockBreakHelper.java
+@@ -22,7 +22,6 @@ import baritone.api.utils.IPlayerContext;
+ import baritone.utils.accessor.IPlayerControllerMP;
+ import net.minecraft.world.InteractionHand;
+ import net.minecraft.core.BlockPos;
+-import net.minecraft.world.item.component.SwingAnimation;
+ import net.minecraft.world.phys.BlockHitResult;
+ import net.minecraft.world.phys.HitResult;
+ 
+@@ -83,10 +82,10 @@ public final class BlockBreakHelper {
+             if (!wasHitting && (!held || expected == null)) {
+                 ctx.playerController().syncHeldItem();
+                 ctx.playerController().clickBlock(((BlockHitResult) trace).getBlockPos(), ((BlockHitResult) trace).getDirection());
+-                ctx.player().swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
++                ctx.player().swing(InteractionHand.MAIN_HAND);
+             } else {
+                 if (ctx.playerController().onPlayerDamageBlock(((BlockHitResult) trace).getBlockPos(), ((BlockHitResult) trace).getDirection())) {
+-                    ctx.player().swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, false);
++                    ctx.player().swing(InteractionHand.MAIN_HAND);
+                 }
+                 if (continuing && ctx.playerController().hasBrokenBlock()) { // no delay for a one-tick break
+                     // break delay timer only applies for multi-tick block breaks like vanilla
+diff --git a/src/main/java/baritone/utils/BlockPlaceHelper.java b/src/main/java/baritone/utils/BlockPlaceHelper.java
+index da5ca794..3727137c 100644
+--- a/src/main/java/baritone/utils/BlockPlaceHelper.java
++++ b/src/main/java/baritone/utils/BlockPlaceHelper.java
+@@ -23,7 +23,6 @@ import baritone.api.utils.RayTraceUtils;
+ import net.minecraft.world.item.BlockItem;
+ import net.minecraft.world.InteractionHand;
+ import net.minecraft.world.InteractionResult;
+-import net.minecraft.world.item.component.SwingAnimation;
+ import net.minecraft.world.phys.BlockHitResult;
+ import net.minecraft.world.phys.HitResult;
+ 
+@@ -56,7 +55,7 @@ public class BlockPlaceHelper {
+         rightClickTimer = Baritone.settings().rightClickSpeed.value - BASE_PLACE_DELAY;
+         for (InteractionHand hand : InteractionHand.values()) {
+             if (ctx.playerController().processRightClickBlock(ctx.player(), ctx.world(), hand, live).consumesAction()) {
+-                ctx.player().swing(hand, SwingAnimation.DEFAULT, false);
++                ctx.player().swing(hand);
+                 return;
+             }
+             if (ctx.player().getItemInHand(hand).getItem() instanceof BlockItem) return;
+diff --git a/src/main/java/baritone/utils/GuiClick.java b/src/main/java/baritone/utils/GuiClick.java
+index 369104a1..fb841013 100644
+--- a/src/main/java/baritone/utils/GuiClick.java
++++ b/src/main/java/baritone/utils/GuiClick.java
+@@ -22,7 +22,6 @@ import baritone.api.BaritoneAPI;
+ import baritone.api.pathing.goals.GoalBlock;
+ import baritone.api.utils.BetterBlockPos;
+ import baritone.api.utils.Helper;
+-import com.mojang.blaze3d.platform.InputConstants;
+ import com.mojang.blaze3d.vertex.BufferBuilder;
+ import com.mojang.blaze3d.vertex.PoseStack;
+ import net.minecraft.ChatFormatting;
+@@ -93,7 +92,7 @@ public class GuiClick extends Screen implements Helper {
+     @Override
+     public boolean mouseReleased(MouseButtonEvent event) {
+         if (currentMouseOver != null) { //Catch this, or else a click into void will result in a crash
+-            if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
++            if (event.button() == 0) {
+                 if (clickStart != null && !clickStart.equals(currentMouseOver)) {
+                     BaritoneAPI.getProvider().getPrimaryBaritone().getSelectionManager().removeAllSelections();
+                     BaritoneAPI.getProvider().getPrimaryBaritone().getSelectionManager().addSelection(BetterBlockPos.from(clickStart), BetterBlockPos.from(currentMouseOver));
+@@ -108,7 +107,7 @@ public class GuiClick extends Screen implements Helper {
+                 } else {
+                     BaritoneAPI.getProvider().getPrimaryBaritone().getCustomGoalProcess().setGoalAndPath(new GoalBlock(currentMouseOver));
+                 }
+-            } else if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
++            } else if (event.button() == 1) {
+                 BaritoneAPI.getProvider().getPrimaryBaritone().getCustomGoalProcess().setGoalAndPath(new GoalBlock(currentMouseOver.above()));
+             }
+         }
+diff --git a/src/main/java/baritone/utils/IRenderer.java b/src/main/java/baritone/utils/IRenderer.java
+index 59d8005a..4cf39bda 100644
+--- a/src/main/java/baritone/utils/IRenderer.java
++++ b/src/main/java/baritone/utils/IRenderer.java
+@@ -22,14 +22,17 @@ import baritone.api.Settings;
+ import baritone.utils.accessor.IEntityRenderManager;
+ import baritone.utils.accessor.IRenderPipelines;
+ import baritone.utils.accessor.IRenderType;
+-import com.mojang.blaze3d.systems.RenderSystem;
+-import com.mojang.blaze3d.vertex.BufferBuilder;
+-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+-import com.mojang.blaze3d.vertex.PoseStack;
+-import com.mojang.renderpearl.api.pipeline.*;
++import com.mojang.blaze3d.pipeline.BlendFunction;
++import com.mojang.blaze3d.pipeline.ColorTargetState;
++import com.mojang.blaze3d.pipeline.DepthStencilState;
++import com.mojang.blaze3d.pipeline.RenderPipeline;
++import com.mojang.blaze3d.platform.CompareOp;
++import com.mojang.blaze3d.platform.BlendFactor;
++import com.mojang.blaze3d.PrimitiveTopology;
++import com.mojang.blaze3d.vertex.*;
+ import net.minecraft.client.Minecraft;
+-import net.minecraft.client.renderer.BindGroupLayouts;
+ import net.minecraft.client.renderer.RenderPipelines;
++import net.minecraft.client.renderer.BindGroupLayouts;
+ import net.minecraft.client.renderer.StagedVertexBuffer;
+ import net.minecraft.client.renderer.blockentity.BeaconRenderer;
+ import net.minecraft.client.renderer.rendertype.RenderSetup;
+@@ -42,8 +45,6 @@ import net.minecraft.world.phys.AABB;
+ import net.minecraft.world.phys.Vec3;
+ 
+ import java.awt.*;
+-import java.util.Optional;
+-import java.util.OptionalDouble;
+ import java.util.function.BiFunction;
+ 
+ public interface IRenderer {
+@@ -72,7 +73,6 @@ public interface IRenderer {
+ 
+     RenderPipeline BEACON_BEAM_OPAQUE = ((IRenderPipelines) new RenderPipelines()).baritone$registerPipeline(RenderPipeline.builder(BARITONE_BEACON_BEAM_SNIPPET)
+             .withLocation("pipeline/baritone_beacon_beam_opaque")
+-            .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+             .withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, false))
+             .withCull(true)
+             .build());
+@@ -145,17 +145,7 @@ public interface IRenderer {
+         stagedVertexBuffer.upload();
+         StagedVertexBuffer.ExecuteInfo info = stagedVertexBuffer.getExecuteInfo(draw[0]);
+         if (info != null) {
+-            var preparedRenderType = renderType.prepare();
+-            var renderTarget = Minecraft.getInstance().gameRenderer.mainRenderTarget();
+-            try (var renderPass = RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+-                () -> "Baritone Render Pass",
+-                renderTarget.getColorTextureView(),
+-                Optional.empty(),
+-                renderTarget.getDepthTextureView(),
+-                OptionalDouble.empty())
+-            ) {
+-                preparedRenderType.drawFromBuffer(info, renderPass);
+-            }
++            renderType.prepare().drawFromBuffer(info);
+         }
+         stagedVertexBuffer.endFrame();
+     }
+diff --git a/src/main/java/baritone/utils/PathRenderer.java b/src/main/java/baritone/utils/PathRenderer.java
+index 3cc75fb7..6339303e 100644
+--- a/src/main/java/baritone/utils/PathRenderer.java
++++ b/src/main/java/baritone/utils/PathRenderer.java
+@@ -359,7 +359,7 @@ public final class PathRenderer implements IRenderer {
+         stack.translate(0.5D, 0.0D, 0.5D);
+         if (!translucent) {
+             stack.pushPose();
+-            stack.rotateDegrees(Axis.YP, time * 2.25F - 45.0F);
++            stack.mulPose(Axis.YP.rotationDegrees(time * 2.25F - 45.0F));
+         }
+ 
+         float v0 = -1.0F + scroll;
+diff --git a/src/main/java/baritone/utils/accessor/IRenderPipelines.java b/src/main/java/baritone/utils/accessor/IRenderPipelines.java
+index 6ef174f1..35ebca33 100644
+--- a/src/main/java/baritone/utils/accessor/IRenderPipelines.java
++++ b/src/main/java/baritone/utils/accessor/IRenderPipelines.java
+@@ -17,7 +17,7 @@
+ 
+ package baritone.utils.accessor;
+ 
+-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
++import com.mojang.blaze3d.pipeline.RenderPipeline;
+ 
+ public interface IRenderPipelines {
+     RenderPipeline.Snippet getLinesSnippet();
+diff --git a/src/main/java/baritone/utils/pathing/Avoidance.java b/src/main/java/baritone/utils/pathing/Avoidance.java
+index 5e5f171c..dcaf6e8a 100644
+--- a/src/main/java/baritone/utils/pathing/Avoidance.java
++++ b/src/main/java/baritone/utils/pathing/Avoidance.java
+@@ -23,7 +23,7 @@ import baritone.api.utils.IPlayerContext;
+ import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
+ import net.minecraft.core.BlockPos;
+ import net.minecraft.world.entity.Mob;
+-import net.minecraft.world.entity.monster.Enderman;
++import net.minecraft.world.entity.monster.EnderMan;
+ import net.minecraft.world.entity.monster.spider.Spider;
+ import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
+ 
+@@ -76,7 +76,7 @@ public class Avoidance {
+                     .filter(entity -> entity instanceof Mob)
+                     .filter(entity -> (!(entity instanceof Spider)) || ctx.player().getLightLevelDependentMagicValue() < 0.5)
+                     .filter(entity -> !(entity instanceof ZombifiedPiglin) || ((ZombifiedPiglin) entity).getLastHurtByMob() != null)
+-                    .filter(entity -> !(entity instanceof Enderman) || ((Enderman) entity).isCreepy())
++                    .filter(entity -> !(entity instanceof EnderMan) || ((EnderMan) entity).isCreepy())
+                     .forEach(entity -> res.add(new Avoidance(entity.blockPosition(), mobCoeff, Baritone.settings().mobAvoidanceRadius.value)));
+         }
+         return res;

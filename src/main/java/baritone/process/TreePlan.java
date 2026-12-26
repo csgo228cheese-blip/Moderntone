@@ -49,8 +49,15 @@ final class TreePlan {
     private int age, retries;
     private PathingCommand route;
     private boolean failed;
+    private final BlockPos base;
+    private final int top;
+    private boolean descending;
+    private double anchorX, anchorZ;
+    private int lastFloor;
 
-    private TreePlan(Baritone bot, Block wood, Deque<Step> steps) {
+    private TreePlan(Baritone bot, Block wood, Deque<Step> steps, BlockPos base, int height) {
+        this.base = base;
+        this.top = base.getY() + height - 2;
         this.bot = bot;
         ctx = bot.getPlayerContext();
         this.wood = wood;
@@ -122,7 +129,7 @@ final class TreePlan {
                         double cost = entry.distSqr(feet) + missing * 30 + height * 0.1;
                         if (cost < lowest) {
                             lowest = cost;
-                            best = new TreePlan(bot, wood, plan);
+                            best = new TreePlan(bot, wood, plan, base, height);
                         }
                     }
                 }
@@ -142,6 +149,7 @@ final class TreePlan {
     PathingCommand tick(MiningSession session, BlockOptionalMetaLookup filter, List<BlockPos> excluded,
                         boolean calcFailed, boolean safe) {
         if (++age > 360) return abort("Ступень недоступна.");
+        if (descending) return descend(session, filter, excluded, safe);
         if (calcFailed && route != null) {
             if (++retries > 2) return abort("Нет пути на ступень " + steps.getFirst().pos);
             route = null;
@@ -152,6 +160,19 @@ final class TreePlan {
             if (!ctx.world().hasChunkAt(p)) return abort("Ствол вне загруженного мира.");
             var state = ctx.world().getBlockState(p);
             if (next.kind == Kind.WALK) {
+                if (p.getY() == top - 1 && ctx.playerFeet().getY() == top && safe && ctx.player().onGround()
+                        && session.target() == null && continuousLanding()) {
+                    // Keep all four top faces inside the footprint. Offset the eyes slightly
+                    // from the seam so that switching quadrants needs only a small yaw change.
+                    descending = true;
+                    route = null;
+                    bot.getPathingBehavior().cancelSegmentIfSafe();
+                    var pos = ctx.player().position();
+                    anchorX = base.getX() + 1 + Math.copySign(0.155, pos.x - base.getX() - 1);
+                    anchorZ = base.getZ() + 1 + Math.copySign(0.155, pos.z - base.getZ() - 1);
+                    lastFloor = top;
+                    return pause();
+                }
                 if (!MovementHelper.canWalkOn(ctx, p.below())) return abort("Утрачена опора.");
                 if (!ctx.playerFeet().equals(p) || !ctx.player().onGround() || !safe) {
                     if (route == null) {
@@ -188,6 +209,80 @@ final class TreePlan {
             route = null;
         }
         return null;
+    }
+
+    private boolean continuousLanding() {
+        for (int y = top - 1; y >= base.getY() - 1; y--) {
+            if (!landing(y)) return false;
+        }
+        for (int i = 0; i < 4; i++) {
+            var p = at(base, i, top - base.getY());
+            if (!ctx.world().isEmptyBlock(p) || !ctx.world().isEmptyBlock(p.above())) return false;
+        }
+        return true;
+    }
+
+    private boolean landing(int y) {
+        boolean solid = false;
+        for (int i = 0; i < 4; i++) {
+            var p = at(base, i, y - base.getY());
+            if (!ctx.world().hasChunkAt(p)) return false;
+            var state = ctx.world().getBlockState(p);
+            if (state.isAir()) continue;
+            if (y >= base.getY() ? !state.is(wood) : state.is(wood) || !MovementHelper.canWalkOn(ctx, p)
+                    || MovementHelper.avoidWalkingInto(state) || !state.isCollisionShapeFullBlock(ctx.world(), p)) return false;
+            solid = true;
+        }
+        return solid;
+    }
+
+    private PathingCommand descend(MiningSession session, BlockOptionalMetaLookup filter, List<BlockPos> excluded, boolean safe) {
+        var player = ctx.player();
+        if (!safe || !player.onGround()) return pause();
+        int floor = ctx.playerFeet().getY() - 1;
+        if (floor < base.getY()) return null;
+        if (floor != lastFloor) {
+            lastFloor = floor;
+            age = 0;
+        }
+        if (!landing(floor - 1)) return abort("Под стволом пропала безопасная опора.");
+        var pos = player.position();
+        var velocity = player.getDeltaMovement();
+        double cx = base.getX() + 1, cz = base.getZ() + 1;
+        double margin = player.getBbWidth() / 2 - 0.055;
+        if (Math.abs(pos.x - cx) > margin || Math.abs(pos.z - cz) > margin) {
+            if (session.target() != null || floor != top - 1) return abort("Игрок сместился с опоры.");
+            // One short approach. Account for the distance still travelled after releasing W.
+            double dx = anchorX - pos.x - velocity.x / (1 - 0.546);
+            double dz = anchorZ - pos.z - velocity.z / (1 - 0.546);
+            if (Math.hypot(dx, dz) > 0.105) {
+                var goal = new Rotation((float) Math.toDegrees(Math.atan2(-dx, dz)), 54);
+                bot.getLookBehavior().updateTarget(goal, false);
+                bot.getInputOverrideHandler().setInputForceState(Input.MOVE_FORWARD, true);
+            }
+            return pause();
+        }
+        if (velocity.horizontalDistance() > 0.006) return pause();
+        BlockPos best = null;
+        Rotation aim = null;
+        double least = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < 4; i++) {
+            var p = at(base, i, floor - base.getY());
+            if (!ctx.world().getBlockState(p).is(wood)) continue;
+            if (session.target() != null && !p.equals(session.target())) continue;
+            Vec3 point = new Vec3(cx + (2 * X[i] - 1) * 0.046, floor + 1, cz + (2 * Z[i] - 1) * 0.046);
+            var face = RotationUtils.reachableOffset(ctx, p, point, ctx.playerController().getBlockReachDistance(), false);
+            if (face.isEmpty()) continue;
+            double turn = Math.abs(Rotation.normalizeYaw(face.get().getYaw() - player.getYRot()));
+            if (turn < least) {
+                least = turn;
+                best = p;
+                aim = face.get();
+            }
+        }
+        if (best == null) return pause(); // wait for gravity or a server block update
+        if (!session.descend(filter, excluded, best, aim)) return abort("Недоступно бревно под ногами.");
+        return pause();
     }
 
     private PathingCommand pause() { return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE); }

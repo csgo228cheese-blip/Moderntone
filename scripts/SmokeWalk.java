@@ -2,16 +2,21 @@ import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.function.Function;
 
-/** Optional in-game check for the packaged Fabric 1.21.11 JAR in a disposable game directory. */
+/** Optional in-game check for the packaged Fabric JAR in a disposable game directory. */
 final class SmokeWalk {
     private final Object commands;
     private final Class<?> pos;
     private double startZ = Double.NaN, minYaw = 360, maxYaw = -360, minPitch = 90, maxPitch = -90;
+    private double prevX, prevZ, prevYaw, prevPitch, maxHeading, maxJitter, maxDrift;
+    private int sprintGaps, cruiseTicks;
+    private double originX, originZ, routeX, routeZ, crossTrack;
+    private boolean measuring;
     private int samples, phase, lastTick = -1, phaseStart, x, y, z;
     private boolean turning, reversed, lookedDown;
     private int arrived = -1;
     private Object cow;
-    private double peakY;
+    private double peakY, descentTravel, lastTreeX, lastTreeZ, lastTreeYaw, descentYaw;
+    private int descentSamples;
     private boolean started;
     private int reached;
     private boolean pushed;
@@ -47,6 +52,12 @@ final class SmokeWalk {
         var bus = call(primary, "getGameEventHandler");
         var listener = loader.loadClass("baritone.api.event.listener.IGameEventListener");
         var probe = java.lang.reflect.Proxy.newProxyInstance(loader, new Class<?>[]{listener}, (obj, m, args) -> {
+            if (m.getName().equals("onPostTick") && phase <= 1 && !Double.isNaN(startZ)) {
+                try {
+                    Object player = client.getClass().getField("field_1724").get(client);
+                    if (player != null) measureWalk(player);
+                } catch (Exception ex) { terrainFailure = ex; }
+            }
             if (m.getName().equals("onPostTick") && phase >= 11 && !terrainDone && terrainFailure == null) {
                 try {
                     Object player = client.getClass().getField("field_1724").get(client);
@@ -60,21 +71,66 @@ final class SmokeWalk {
         });
         bus.getClass().getMethod("registerEventListener", listener).invoke(bus, probe);
         Object config = loader.loadClass("net.minecraft.class_7712").getField("field_40260").get(null);
-        Object features = call(config, "comp_1011");
-        Object rules = loader.loadClass("net.minecraft.class_1928").getConstructor(features.getClass()).newInstance(features);
         Object survival = loader.loadClass("net.minecraft.class_1934").getField("field_9215").get(null);
         Object peaceful = loader.loadClass("net.minecraft.class_1267").getField("field_5801").get(null);
-        Object settings = loader.loadClass("net.minecraft.class_1940").getConstructors()[0]
-                .newInstance("SmokeWalk", survival, false, peaceful, true, rules, config);
+        var constructor = loader.loadClass("net.minecraft.class_1940").getConstructors()[0];
+        Object settings;
+        if (Boolean.getBoolean("moderntone.modern")) {
+            var difficulty = loader.loadClass("net.minecraft.world.level.LevelSettings$DifficultySettings")
+                    .getConstructor(peaceful.getClass(), boolean.class, boolean.class).newInstance(peaceful, false, false);
+            settings = constructor.newInstance("SmokeWalk", survival, difficulty, true, config);
+        } else {
+            Object features = call(config, "comp_1011");
+            Object rules = loader.loadClass("net.minecraft.class_1928").getConstructor(features.getClass()).newInstance(features);
+            settings = constructor.newInstance("SmokeWalk", survival, false, peaceful, true, rules, config);
+        }
         Object options = loader.loadClass("net.minecraft.class_5285").getConstructor(long.class, boolean.class, boolean.class)
                 .newInstance(42L, false, false);
-        Method flat = method(loader.loadClass("net.minecraft.class_5317"), "method_64225");
+        Class<?> presets = loader.loadClass("net.minecraft.class_5317");
         Function<Object, Object> dimensions = registries -> {
-            try { return flat.invoke(null, registries); }
+            try {
+                if (!Boolean.getBoolean("moderntone.modern")) {
+                    return method(presets, "method_64225").invoke(null, registries);
+                }
+                // The 26.x test preset is a sandstone desert. Select the ordinary grass flat world.
+                Class<?> resourceKey = loader.loadClass("net.minecraft.resources.ResourceKey");
+                Object registry = loader.loadClass("net.minecraft.core.registries.Registries").getField("WORLD_PRESET").get(null);
+                Object lookup = loader.loadClass("net.minecraft.core.HolderLookup$Provider")
+                        .getMethod("lookupOrThrow", resourceKey).invoke(registries, registry);
+                Object holder = loader.loadClass("net.minecraft.core.HolderGetter").getMethod("getOrThrow", resourceKey)
+                        .invoke(lookup, presets.getField("FLAT").get(null));
+                return call(call(holder, "value"), "createWorldDimensions");
+            }
             catch (Exception ex) { throw new IllegalStateException(ex); }
         };
         Object flows = call(client, "method_41735");
         method(flows.getClass(), "method_41895").invoke(flows, "SmokeWalk", settings, options, dimensions, screen);
+    }
+
+    private void measureWalk(Object player) throws Exception {
+        double px = (double) call(player, "method_23317"), pz = (double) call(player, "method_23321");
+        double yaw = (float) call(player, "method_36454"), pitch = (float) call(player, "method_36455");
+        double dx = px - prevX, dz = pz - prevZ;
+        if (measuring && Math.hypot(dx, dz) > 0.13) {
+            double error = Math.abs(Math.IEEEremainder(yaw - Math.toDegrees(Math.atan2(-dx, dz)), 360));
+            maxHeading = Math.max(maxHeading, error);
+            boolean straight = phase == 0 && pz - startZ > 5 && pz - startZ < 29;
+            boolean oblique = phase == -1 && Math.hypot(px - originX, pz - originZ) > 5
+                    && Math.hypot(px - routeX, pz - routeZ) > 3;
+            if (oblique) {
+                double rx = routeX - originX, rz = routeZ - originZ;
+                double errorAcross = ((px - originX) * rz - (pz - originZ) * rx) / Math.hypot(rx, rz);
+                crossTrack = Math.max(crossTrack, Math.abs(errorAcross));
+            }
+            if (straight || oblique) {
+                cruiseTicks++;
+                if (!(boolean) call(player, "method_5624")) sprintGaps++;
+                maxJitter = Math.max(maxJitter, Math.hypot(Math.IEEEremainder(yaw - prevYaw, 360), pitch - prevPitch));
+                if (straight) maxDrift = Math.max(maxDrift, Math.abs(dx));
+            }
+        }
+        measuring = true;
+        prevX = px; prevZ = pz; prevYaw = yaw; prevPitch = pitch;
     }
 
     boolean sample(Object client, Object screen, Object overlay) throws Exception {
@@ -130,7 +186,36 @@ final class SmokeWalk {
             if (arrived < 0) arrived = tick;
             if (tick - arrived < 20 || !(boolean) call(player, "method_24828")) return false;
             if (!turning || !reversed) throw new IllegalStateException("Missing intermediate or final turn");
+            if (terrainFailure != null) throw terrainFailure;
+            System.out.printf("SMOKE cruise ticks=%d sprintGaps=%d headingError=%.2f maxRotation=%.2f lateralStep=%.3f%n",
+                    cruiseTicks, sprintGaps, maxHeading, maxJitter, maxDrift);
+            if (cruiseTicks < 60 || sprintGaps > 0 || maxHeading > 30 || maxJitter > 3 || maxDrift > 0.05)
+                throw new IllegalStateException("Unstable walking or sprint interruption");
             System.out.println("SMOKE reverse OK");
+            phase = -1;
+            phaseStart = tick;
+            arrived = -1;
+            originX = (double) call(player, "method_23317");
+            originZ = currentZ;
+            routeX = Math.floor(originX) + 17.5;
+            routeZ = Math.floor(originZ) + 31.5;
+            sprintGaps = cruiseTicks = 0;
+            maxHeading = maxJitter = 0;
+            execute("goto " + (int) Math.floor(routeX) + " " + (int) Math.floor((double) call(player, "method_23318"))
+                    + " " + (int) Math.floor(routeZ));
+            return false;
+        } else if (phase == -1) {
+            double remaining = Math.hypot((double) call(player, "method_23317") - routeX, currentZ - routeZ);
+            if (remaining > 0.75) return false;
+            if (arrived < 0) arrived = tick;
+            if (tick - arrived < 20) return false;
+            if (terrainFailure != null) throw terrainFailure;
+            System.out.printf("SMOKE oblique ticks=%d sprintGaps=%d headingError=%.2f maxRotation=%.2f crossTrack=%.3f%n",
+                    cruiseTicks, sprintGaps, maxHeading, maxJitter, crossTrack);
+            if (cruiseTicks < 70 || sprintGaps > 0 || maxHeading > 30 || maxJitter > 4 || crossTrack > 0.6)
+                throw new IllegalStateException("Unstable oblique route");
+            System.out.println("SMOKE PASS routes");
+            if (Boolean.getBoolean("moderntone.routesOnly")) return true;
             x = (int) Math.floor((double) call(player, "method_23317"));
             y = (int) Math.floor((double) call(player, "method_23318")) - 1;
             z = (int) Math.floor(currentZ);
@@ -205,7 +290,9 @@ final class SmokeWalk {
                 started = true;
             }
             int items = count(player, "field_20412");
-            if (tick % 10 == 0) System.out.printf("SMOKE stone count=%d pitch=%.1f%n", items, call(player,"method_36455"));
+            if (tick % 5 == 0) System.out.printf("SMOKE stone count=%d yaw=%.1f pitch=%.1f strokes=%d x=%.2f z=%.2f%n",
+                    items, call(player,"method_36454"), call(player,"method_36455"), strokes,
+                    call(player, "method_23317"), call(player, "method_23321"));
             if ((boolean) world.getClass().getMethod("method_22347", pos).invoke(world,
                     pos.getConstructor(int.class,int.class,int.class).newInstance(30,-60,-2)))
                 throw new IllegalStateException("Mined behind before clearing front row");
@@ -224,11 +311,23 @@ final class SmokeWalk {
             }
             double py = (double) call(player, "method_23318");
             peakY = Math.max(py, peakY);
+            if (peakY >= -54.1 && py < -54.3 && py > -59.95) {
+                double tx = (double) call(player, "method_23317"), tz = (double) call(player, "method_23321");
+                double angle = (float) call(player, "method_36454");
+                if (descentSamples++ > 0) {
+                    descentTravel += Math.hypot(tx - lastTreeX, tz - lastTreeZ);
+                    descentYaw += Math.abs(Math.IEEEremainder(angle - lastTreeYaw, 360));
+                }
+                lastTreeX = tx; lastTreeZ = tz; lastTreeYaw = angle;
+            }
             int items = count(player, "field_8684");
             if (tick % 20 == 0) System.out.printf("SMOKE tree count=%d xyz=%.2f %.2f %.2f yaw=%.1f pitch=%.1f%n",
                     items, call(player,"method_23317"), py, call(player,"method_23321"),
                     call(player,"method_36454"), call(player,"method_36455"));
             if (items < 32 || py > -59.9 || peakY < -55) return false;
+            System.out.printf("SMOKE descent samples=%d horizontal=%.3f yawTravel=%.2f%n", descentSamples, descentTravel, descentYaw);
+            if (descentSamples < 5 || descentTravel > 0.4 || descentYaw > 215)
+                throw new IllegalStateException("Repeated walking or spinning during trunk descent");
             System.out.println("SMOKE tree returned, collected " + items + " logs");
             execute("cancel");
             if (!pushed) throw new IllegalStateException("Push missed destination");
@@ -369,7 +468,7 @@ final class SmokeWalk {
         }
         started = false;
         phaseStart = tick;
-        send(player, "difficulty peaceful", "clear @s", "tp @s 10.5 -60 40.5 0 0");
+        send(player, "difficulty peaceful", "clear @s", "fill 9 -61 39 27 -61 48 grass_block", "tp @s 10.5 -60 40.5 0 0");
     }
 
     private boolean empty(Object world, int x, int y, int z) throws Exception {

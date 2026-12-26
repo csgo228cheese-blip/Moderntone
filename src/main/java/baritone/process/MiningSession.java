@@ -88,7 +88,11 @@ final class MiningSession {
     }
 
     private boolean allowed(BlockPos p, BlockOptionalMetaLookup filter, List<BlockPos> excluded) {
-        if (p.equals(ctx.playerFeet().below()) || !ctx.world().hasChunkAt(p) || excluded.contains(p)
+        return allowed(p, filter, excluded, false);
+    }
+
+    private boolean allowed(BlockPos p, BlockOptionalMetaLookup filter, List<BlockPos> excluded, boolean supportedDescent) {
+        if ((!supportedDescent && p.equals(ctx.playerFeet().below())) || !ctx.world().hasChunkAt(p) || excluded.contains(p)
                 || p.distToCenterSqr(ctx.playerHead()) > 32) return false;
         BlockState state = ctx.world().getBlockState(p);
         return filter.has(state) && state.getDestroySpeed(ctx.world(), p) >= 0
@@ -142,16 +146,27 @@ final class MiningSession {
     }
 
     boolean work(List<BlockPos> candidates, BlockOptionalMetaLookup filter, List<BlockPos> excluded, BlockPos required) {
+        return work(candidates, filter, excluded, required, null);
+    }
+
+    // TreePlan checks overlap and the landing below before every call.
+    boolean descend(BlockOptionalMetaLookup filter, List<BlockPos> excluded, BlockPos floor, Rotation face) {
+        if (target != null && !floor.equals(target)) return false;
+        return work(List.of(), filter, excluded, floor, Objects.requireNonNull(face));
+    }
+
+    private boolean work(List<BlockPos> candidates, BlockOptionalMetaLookup filter, List<BlockPos> excluded,
+                         BlockPos required, Rotation face) {
         if (target == null) {
             BlockPos next = required != null ? required : choose(candidates, filter, excluded);
-            if (next == null || !allowed(next, filter, excluded)) {
+            if (next == null || !allowed(next, filter, excluded, face != null)) {
                 held = false;
                 return false;
             }
             held &= last != null && last.distSqr(next) <= 2;
             target = next.immutable();
         }
-        if (!allowed(target, filter, excluded)) {
+        if (!allowed(target, filter, excluded, face != null)) {
             release(true);
             return false;
         }
@@ -179,7 +194,8 @@ final class MiningSession {
             return false;
         }
         boolean onTarget = ctx.isLookingAt(target);
-        if (!onTarget && (aim == null || age % 4 == 0)) {
+        if (face != null) aim = face;
+        else if (!onTarget && (aim == null || age % 4 == 0)) {
             aim = RotationUtils.reachable(ctx, target).orElse(null);
         }
         if (!onTarget && aim == null) {
@@ -196,7 +212,7 @@ final class MiningSession {
             held = true;
             if (aim == null) aim = ctx.playerRotations();
         }
-        bot.getLookBehavior().updateTarget(aim, true);
+        bot.getLookBehavior().updateTarget(bot.getLookBehavior().miningAim(target, aim), true);
         if (held) bot.getInputOverrideHandler().holdMining(target);
         return true;
     }

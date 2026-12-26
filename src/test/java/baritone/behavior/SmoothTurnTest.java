@@ -147,7 +147,7 @@ public class SmoothTurnTest {
             Rotation next = gaze.aim(0, 0, 0, 4, 1);
             if (i < 10) assertTrue(start.isReallyCloseTo(next));
             changed |= !start.isReallyCloseTo(next);
-            assertTrue(Math.abs(next.getYaw()) <= 8 && Math.abs(next.getPitch() - 7) <= 3.5);
+            assertTrue(Math.abs(next.getYaw()) <= 1.21 && Math.abs(next.getPitch() - 7) <= 1.41);
         }
         assertTrue(changed);
     }
@@ -155,10 +155,30 @@ public class SmoothTurnTest {
     @Test
     public void anticipatesCornersAndGradeButDoesNotTurnAcrossSwitchbacks() {
         TravelGaze gaze = new TravelGaze(new ForkableRandom(7));
-        assertEquals(-32, gaze.aim(0, 3, 0, 3, 0).getYaw(), 0);
+        assertEquals(-5, gaze.aim(0, 3, 0, 3, 0).getYaw(), 0);
         assertEquals(0, gaze.aim(0, 0, 0, -4, 0).getYaw(), 0);
         assertTrue(gaze.aim(0, 0, 1, 4, 0).getPitch() < 7);
         assertTrue(gaze.aim(0, 0, -1, 4, 0).getPitch() > 7);
         assertEquals(7, gaze.aim(0, 0, 0, 0, Double.NaN).getPitch(), 0);
+    }
+
+    @Test
+    public void gazeFollowsContinuousCurvesAndDoesNotAccumulate() {
+        var motion = new GazeMotion(new ForkableRandom(125));
+        var aim = new Rotation(178, 80);
+        assertSame(aim, motion.offset(aim, 0));
+        assertSame(aim, motion.offset(aim, Double.NaN));
+        var prev = aim;
+        int changes = 0;
+        for (int tick = 0; tick < 5000; tick++) {
+            Rotation r = motion.offset(aim, 1);
+            assertEquals(178, r.getYaw(), 0.49);
+            assertEquals(80, r.getPitch(), 0.33);
+            assertEquals(prev.getYaw(), r.getYaw(), 0.18);
+            assertEquals(prev.getPitch(), r.getPitch(), 0.13);
+            if (Math.abs(prev.getYaw() - r.getYaw()) > 0.001) changes++;
+            prev = r;
+        }
+        assertTrue(changes > 4000);
     }
 }

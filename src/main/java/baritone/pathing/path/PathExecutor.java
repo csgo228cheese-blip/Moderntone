@@ -78,6 +78,12 @@ public class PathExecutor implements IPathExecutor, Helper {
     private boolean sprintNextTick;
     private IMovement detour;
     private final DirectWalk direct = new DirectWalk();
+    private int directEnd = -1;
+
+    /** Validated destination used by movement, camera and route overlay for this tick. */
+    public int directEnd() {
+        return directEnd > pathPosition ? directEnd : -1;
+    }
     private final CollisionWatch collision = new CollisionWatch();
 
     public boolean requestDetour() {
@@ -102,6 +108,7 @@ public class PathExecutor implements IPathExecutor, Helper {
      * not sneaking out over lava), false otherwise
      */
     public boolean onTick() {
+        directEnd = -1;
         if (pathPosition == path.length() - 1) {
             pathPosition++;
         }
@@ -266,6 +273,7 @@ public class PathExecutor implements IPathExecutor, Helper {
         } else waitingForPlan = 0;
         MovementStatus movementStatus;
         if (end >= 0) {
+            directEnd = end;
             var goal = Vec3.atBottomCenterOf(path.positions().get(end));
             var rotation = ctx.playerRotations();
             var direction = RotationUtils.calcRotationFromVec3d(ctx.playerHead(), goal, rotation);
@@ -307,6 +315,17 @@ public class PathExecutor implements IPathExecutor, Helper {
                         && ctx.player().getFoodData().getFoodLevel() > 6;
                 input.setInputForceState(Input.SPRINT, false);
             } else sprintNextTick = shouldSprintNextTick();
+            // Face an ordinary walk before applying thrust. Leave placement, water,
+            // jumps and backward movement in control of their own input sequences.
+            var keys = behavior.baritone.getInputOverrideHandler();
+            if (keys.isInputForcedDown(Input.MOVE_FORWARD) && ctx.player().onGround()
+                    && (end >= 0 || movement instanceof MovementTraverse || movement instanceof MovementDiagonal)
+                    && !keys.isInputForcedDown(Input.JUMP) && !keys.isInputForcedDown(Input.SNEAK)
+                    && !ctx.player().isInWater() && movement.getDest().y == movement.getSrc().y) {
+                float error = behavior.baritone.getLookBehavior().walkHeadingError();
+                if (error > 24) keys.setInputForceState(Input.MOVE_FORWARD, false);
+                if (error > 18) sprintNextTick = false;
+            }
             if (!sprintNextTick) {
                 ctx.player().setSprinting(false); // letting go of control doesn't make you stop sprinting actually
             }

@@ -1,0 +1,63 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.19.7'
+}
+def mc = providers.gradleProperty('mc').getOrElse('26.3')
+if (!(mc in ['26.2','26.3'])) throw new GradleException("Unsupported game version ${mc}")
+version = "1.2.1-mc${mc}"
+repositories {
+    mavenCentral()
+    maven { url='https://babbaj.github.io/maven/'; content { includeGroup 'dev.babbaj' } }
+}
+dependencies {
+    minecraft "com.mojang:minecraft:${mc}"
+    implementation "net.fabricmc:fabric-loader:0.20.1"
+    implementation 'dev.babbaj:nether-pathfinder:1.6'
+    include 'dev.babbaj:nether-pathfinder:1.6'
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+    testImplementation 'junit:junit:4.13.2'
+}
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+def base = file("build/port/$mc")
+def patches = [file('26.3.patch')]
+if (mc == '26.2') patches.add(file('26.2.patch'))
+def sourceRoot = file('../../src')
+def repo = file('../..')
+def prepareSources = tasks.register('prepareSources') {
+    inputs.dir(sourceRoot)
+    inputs.files(patches)
+    outputs.dir(base)
+    doLast {
+        delete(base)
+        copy {
+            from sourceRoot
+            into new File(base, 'src')
+        }
+        patches.each { patch ->
+            providers.exec {
+                workingDir repo
+                commandLine 'git', 'apply', '--no-index', '--whitespace=nowarn',
+                        "--directory=scripts/modern/build/port/$mc", patch.absolutePath
+            }.result.get().assertNormalExitValue()
+        }
+    }
+}
+tasks.withType(JavaCompile).configureEach { dependsOn prepareSources }
+tasks.withType(ProcessResources).configureEach { dependsOn prepareSources }
+sourceSets {
+    main {
+        java.srcDirs = ['main','launch','api','schematica_api'].collect { new File(base, "src/${it}/java") } + ['../../fabric/src/main/java']
+        resources.srcDirs = ['main','launch','api'].collect { new File(base, "src/${it}/resources") } + ['../../fabric/src/main/resources']
+    }
+    test.java.srcDirs = [new File(base,'src/test/java')]
+}
+processResources {
+    inputs.property('version', project.version)
+    inputs.property('minecraft', mc)
+    filesMatching('fabric.mod.json') {
+        expand('version':project.version)
+        filter { it.replace('["1.21.11"]', '"'+mc+'"').replace('>=0.14.22','>=0.20.1') }
+    }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.compilerArgs.addAll(['-Xmaxerrs','250']) }
+jar { exclude 'com/github/lunatrius/**' }

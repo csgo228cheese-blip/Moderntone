@@ -1,7 +1,7 @@
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// Outside the game JAR. Uses Fabric intermediary names for the 1.21.11 client only.
+// Outside the game JAR. For 26.x the launcher substitutes the official names before compiling this probe.
 public final class SmokeClient {
     private static int ready;
     private static String last = "";
@@ -31,8 +31,10 @@ public final class SmokeClient {
                     ((Executor) client).execute(() -> {
                         try {
                             if (done) return;
-                            Object screen = type.getField("field_1755").get(client);
-                            Object overlay = type.getMethod("method_18506").invoke(client);
+                            boolean modern = Boolean.getBoolean("moderntone.modern");
+                            Object ui = modern ? type.getField("gui").get(client) : client;
+                            Object screen = modern ? ui.getClass().getMethod("screen").invoke(ui) : type.getField("field_1755").get(client);
+                            Object overlay = ui.getClass().getMethod("method_18506").invoke(ui);
                             String name = screen == null ? "-" : screen.getClass().getName();
                             String state = name + " overlay=" + (overlay == null ? "-" : overlay.getClass().getName());
                             if (!state.equals(last)) System.out.println("SMOKE screen=" + state);

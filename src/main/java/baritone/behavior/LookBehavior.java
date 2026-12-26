@@ -26,6 +26,10 @@ import baritone.api.event.events.*;
 import baritone.api.event.events.type.EventState;
 import baritone.api.utils.IPlayerContext;
 import baritone.api.utils.Rotation;
+import baritone.api.utils.RayTraceUtils;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import baritone.behavior.look.ForkableRandom;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 
@@ -54,6 +58,7 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
 
     private final AimProcessor processor;
     private final SmoothTurn turn = new SmoothTurn(new ForkableRandom());
+    private final GazeMotion motion = new GazeMotion(new ForkableRandom());
     private final TravelGaze gaze = new TravelGaze(new ForkableRandom());
 
     public float yawRemaining(float partial) {
@@ -180,6 +185,20 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
         this.target = null;
     }
 
+    public Rotation miningAim(BlockPos block, Rotation base) {
+        if (!Baritone.settings().smoothLook.value) return base;
+        var shifted = motion.offset(base, 0.55 * Baritone.settings().cameraSway.value);
+        if (shifted == base) return base;
+        var hit = RayTraceUtils.rayTraceTowards(ctx.player(), shifted, ctx.playerController().getBlockReachDistance());
+        return hit instanceof BlockHitResult trace && hit.getType() == HitResult.Type.BLOCK
+                && trace.getBlockPos().equals(block) ? shifted : base;
+    }
+
+    public float walkHeadingError() {
+        if (!smoothGround() || target.blockInteract) return 0;
+        return Math.abs(Rotation.normalizeYaw(target.rotation.getYaw() - ctx.player().getYRot()));
+    }
+
     private Rotation groundGoal(Target request, Rotation current) {
         var player = ctx.player();
         var executor = baritone.getPathingBehavior().getCurrent();
@@ -192,12 +211,13 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
             return request.rotation;
         }
         var points = executor.getPath().positions();
-        int index = Math.min(points.size() - 1, executor.getPosition() + 4);
+        int index = executor.directEnd();
+        if (index < 0) index = Math.min(points.size() - 1, executor.getPosition() + 3);
         if (index < 0) return request.rotation;
         var point = points.get(index);
-        return gaze.aim(request.rotation.getYaw(), point.getX() + 0.5 - player.getX(),
+        return motion.offset(gaze.aim(request.rotation.getYaw(), point.getX() + 0.5 - player.getX(),
                 point.getY() - player.getY(), point.getZ() + 0.5 - player.getZ(),
-                Baritone.settings().cameraSway.value);
+                Baritone.settings().cameraSway.value), Baritone.settings().cameraSway.value);
     }
 
     private boolean smoothGround() {
@@ -222,6 +242,12 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
 
     @Override
     public void onPlayerRotationMove(RotationMoveEvent event) {
+        if (smoothGround() && !target.blockInteract) {
+            // No independent mouse perturbation on the movement vector.
+            event.setYaw(target.rotation.getYaw());
+            event.setPitch(target.rotation.getPitch());
+            return;
+        }
         if (this.target != null) {
             final Rotation actual = this.processor.peekRotation(this.target.rotation);
             event.setYaw(actual.getYaw());

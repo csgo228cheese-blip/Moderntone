@@ -17,7 +17,6 @@
 
 package baritone.cache;
 
-import baritone.Baritone;
 import baritone.api.cache.ICachedWorld;
 import baritone.api.cache.IWaypointCollection;
 import baritone.api.cache.IWorldData;
@@ -48,7 +47,8 @@ public class WorldData implements IWorldData {
     }
 
     public void onClose() {
-        Baritone.getExecutor().execute(() -> {
+        // Flush persistent data on a finite thread. Idle path workers must not hold the JVM open.
+        Thread.ofPlatform().daemon(false).name("Baritone cache save").start(() -> {
             System.out.println("Started saving the world in a new thread");
             cache.save();
         });

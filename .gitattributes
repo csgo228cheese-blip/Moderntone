@@ -1,1 +1,3 @@
 * text=auto
+scripts/modern/*.patch text eol=lf -whitespace
+scripts/modern/gradlew text eol=lf

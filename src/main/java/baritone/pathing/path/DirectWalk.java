@@ -29,6 +29,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Shorten a ground path only where the entire player footprint has safe support. */
 final class DirectWalk {
+    private static final int HORIZON = 48;
     private int end = -1;
 
     void reset() { end = -1; }
@@ -43,17 +44,21 @@ final class DirectWalk {
         }
         // Keep the same bearing as intermediate grid positions fall behind.
         if (end > from && ctx.playerFeet().equals(path.positions().get(end))) return end;
-        if (end > from && clear(ctx, path.positions().get(end))) return end;
+        boolean valid = end > from && clear(ctx, path.positions().get(end));
+        // Extend a clear run before braking distance. Keep the current segment if a corner
+        // or mandatory action prevents extension, even when only one step remains.
+        if (valid && (end == path.movements().size() || end - from > 5)) return end;
         int last = from;
-        for (; last < Math.min(from + 16, path.movements().size()); last++) {
+        for (; last < Math.min(from + HORIZON, path.movements().size()); last++) {
             var step = path.movements().get(last);
             if (!(step instanceof MovementTraverse || step instanceof MovementDiagonal)
                     || step.getDest().y != step.getSrc().y || !safe(ctx, step.getDest())) break;
         }
-        for (int i = last; i >= from + 2; i--) {
+        for (int i = last; i >= (valid ? end + 1 : from + 2); i--) {
             var goal = path.positions().get(i);
             if (straightEnough(path, from, i) && clear(ctx, goal)) return end = i;
         }
+        if (valid) return end;
         reset();
         return -1;
     }
@@ -64,11 +69,8 @@ final class DirectWalk {
         double length = Math.hypot(delta.getX(), delta.getZ());
         if (length < 1.8) return false;
         for (int i = from; i < to; i++) {
-            var p = path.positions().get(i);
             var step = path.movements().get(i).getDirection();
             if (step.getX() * delta.getX() + step.getZ() * delta.getZ() <= 0) return false;
-            if (Math.abs((p.x - start.x) * delta.getZ() - (p.z - start.z) * delta.getX()) > 4.5 * length)
-                return false;
         }
         return true;
     }
@@ -102,10 +104,17 @@ final class DirectWalk {
         var p = ctx.player().position();
         double tx = goal.getX() + 0.5, tz = goal.getZ() + 0.5;
         // The player can be teleported while this executor is still active.
-        if (Math.abs(tx - p.x) > 18 || Math.abs(tz - p.z) > 18) return false;
+        if (Math.abs(tx - p.x) > HORIZON + 2 || Math.abs(tz - p.z) > HORIZON + 2) return false;
         double r = ctx.player().getBbWidth() / 2 + 0.09;
+        // Clip the segment to each expanded X slab before visiting Z cells. This
+        // keeps the number of world reads linear even on a long diagonal.
+        double dx = tx - p.x, dz = tz - p.z;
         for (int x = (int) Math.floor(Math.min(p.x, tx) - r); x <= Math.max(p.x, tx) + r; x++) {
-            for (int z = (int) Math.floor(Math.min(p.z, tz) - r); z <= Math.max(p.z, tz) + r; z++) {
+            double a = dx == 0 ? 0 : (x - r - p.x) / dx;
+            double b = dx == 0 ? 1 : (x + 1 + r - p.x) / dx;
+            double near = p.z + dz * Math.max(0, Math.min(a, b));
+            double far = p.z + dz * Math.min(1, Math.max(a, b));
+            for (int z = (int) Math.floor(Math.min(near, far) - r); z <= Math.max(near, far) + r; z++) {
                 if (crosses(p.x, p.z, tx - p.x, tz - p.z, r, x, z)
                         && !safe(ctx, new BlockPos(x, goal.getY(), z))) return false;
             }

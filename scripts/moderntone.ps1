@@ -1,21 +1,35 @@
-param([string]$Jdk = $env:JAVA_HOME, [string[]]$Tasks = @(':test', ':remapJar'), [switch]$CheckLaunch)
+param(
+    [string]$Jdk = $env:JAVA_HOME,
+    [ValidateSet('1.21.11', '26.2', '26.3')][string]$Minecraft = '1.21.11',
+    [string]$Instance = $Minecraft,
+    [string[]]$Tasks,
+    [switch]$CheckLaunch
+)
 $ErrorActionPreference = 'Stop'
 $original = $env:JAVA_HOME
 Push-Location "$PSScriptRoot/.."
 try {
-    $choices = @($Jdk) + @(Get-ChildItem "$env:ProgramFiles/Java/jdk-21*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)
+    $modern = $Minecraft -ne '1.21.11'
+    $java = if ($modern) { '25' } else { '21' }
+    $build = if ($modern) { 'modern' } else { 'loom' }
+    $package = if ($modern) { ':jar' } else { ':remapJar' }
+    if (!$Tasks) { $Tasks = @(':test', $package) }
+    $extra = @()
+    if ($modern) { $extra += "-Pmc=$Minecraft" }
+    $choices = @($Jdk) + @(Get-ChildItem "$env:ProgramFiles/Java/jdk-$java*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)
     $env:JAVA_HOME = $choices | Where-Object {
-        $_ -and (Test-Path "$_/bin/javac.exe") -and (Select-String -Quiet -Path "$_/release" -Pattern '^JAVA_VERSION="21[."]')
+        $_ -and (Test-Path "$_/bin/javac.exe") -and (Select-String -Quiet -Path "$_/release" -Pattern ('^JAVA_VERSION="' + $java + '[."]'))
     } | Select-Object -First 1
-    if (!$env:JAVA_HOME) { throw 'Specify a JDK 21 directory with -Jdk' }
-    & .\scripts\loom\gradlew.bat -p scripts/loom --console=plain @Tasks
+    if (!$env:JAVA_HOME) { throw "Specify a JDK $java directory with -Jdk" }
+    & "$PSScriptRoot/$build/gradlew.bat" -p "scripts/$build" --console=plain @extra @Tasks
     if ($LASTEXITCODE) { throw "Gradle failed ($LASTEXITCODE)" }
     if ($CheckLaunch) {
-        if ($Tasks -notcontains ':remapJar') { throw 'Launch checks require :remapJar' }
-        $jar = (Get-Item 'scripts/loom/build/libs/moderntone-fabric-1.21.11-SNAPSHOT.jar').FullName
+        if ($Tasks -notcontains $package) { throw "Launch checks require $package" }
+        $version = if ($modern) { "1.2.1-mc$Minecraft" } else { '1.21.11-SNAPSHOT' }
+        $jar = (Get-Item "scripts/$build/build/libs/moderntone-fabric-$version.jar").FullName
         $hash = (Get-FileHash -LiteralPath $jar).Hash
-        & "$PSScriptRoot/smoke-polymc.ps1" -Jar $jar -Minimal -Walk
-        & "$PSScriptRoot/smoke-polymc.ps1" -Jar $jar
+        & "$PSScriptRoot/smoke-polymc.ps1" -Instance $Instance -Jar $jar -Minimal -Walk
+        & "$PSScriptRoot/smoke-polymc.ps1" -Instance $Instance -Jar $jar
         if ((Get-FileHash -LiteralPath $jar).Hash -ne $hash) { throw 'JAR changed during launch checks' }
         New-Item -ItemType Directory -Force dist | Out-Null
         Copy-Item -LiteralPath $jar -Destination dist
