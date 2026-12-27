@@ -52,6 +52,7 @@ public class CalculationContext {
 
     private static final ItemStack STACK_BUCKET_WATER = new ItemStack(Items.WATER_BUCKET);
 
+    private final net.minecraft.core.BlockPos seal;
     public final boolean safeForThreadedUse;
     public final IBaritone baritone;
     public final Level world;
@@ -98,6 +99,7 @@ public class CalculationContext {
         this.precomputedData = new PrecomputedData();
         this.safeForThreadedUse = forUseOnAnotherThread;
         this.baritone = baritone;
+        this.seal = ((Baritone)baritone).expedition()==null ? null : ((Baritone)baritone).expedition().protectedSeal();
         LocalPlayer player = baritone.getPlayerContext().player();
         this.world = baritone.getPlayerContext().world();
         this.worldData = (WorldData) baritone.getPlayerContext().worldData();
@@ -203,6 +205,7 @@ public class CalculationContext {
     }
 
     public double breakCostMultiplierAt(int x, int y, int z, BlockState current) {
+        if (seal!=null && seal.getX()==x && seal.getY()==y && seal.getZ()==z) return COST_INF;
         if (!allowBreak && !allowBreakAnyway.contains(current.getBlock())) {
             return COST_INF;
         }

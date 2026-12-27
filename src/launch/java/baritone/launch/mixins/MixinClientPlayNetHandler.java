@@ -206,6 +206,9 @@ public abstract class MixinClientPlayNetHandler extends ClientCommonPacketListen
         for (IBaritone ibaritone : BaritoneAPI.getProvider().getAllBaritones()) {
             LocalPlayer player = ibaritone.getPlayerContext().player();
             if (player != null && player.connection == (ClientPacketListener) (Object) this) {
+                if (ibaritone instanceof baritone.Baritone bot && player.getId() == packetIn.playerId()) {
+                    bot.expedition().death(packetIn.message().getString());
+                }
                 ibaritone.getGameEventHandler().onPlayerDeath();
             }
         }

@@ -222,6 +222,33 @@ public final class BlockOptionalMeta {
         return null;
     }
 
+    /** Check a real candidate tool against the bundled loot table, including Silk Touch. */
+    public static synchronized boolean recoversBlock(Block block,ItemStack tool) {
+        if (block.getLootTable().isEmpty()) return false;
+        try {
+            var level=ServerLevelStub.fastCreate();
+            // The client and the local loot tables have separate registry holders.
+            // Match enchantments by resource key before evaluating tool predicates.
+            var local=tool.copy();
+            if (!tool.getEnchantments().keySet().isEmpty()) {
+                local.set(net.minecraft.core.component.DataComponents.ENCHANTMENTS,
+                        net.minecraft.world.item.enchantment.ItemEnchantments.EMPTY);
+                var registry=level.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT);
+                for (var entry:tool.getEnchantments().entrySet())
+                    local.enchant(registry.getOrThrow(entry.getKey().unwrapKey().orElseThrow()),entry.getIntValue());
+            }
+            var builder=new LootParams.Builder(level)
+                    .withParameter(LootContextParams.ORIGIN, Vec3.ZERO)
+                    .withParameter(LootContextParams.BLOCK_STATE,block.defaultBlockState())
+                    .withParameter(LootContextParams.TOOL,local);
+            var drops=getDrops(block,builder);
+            return drops.size()==1 && drops.getFirst().getCount()==1
+                    && ItemStack.isSameItemSameComponents(drops.getFirst(),block.asItem().getDefaultInstance());
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     private static synchronized List<Item> drops(Block b) {
         return drops.computeIfAbsent(b, block -> {
             Optional<ResourceKey<LootTable>> optionalLootTableKey = block.getLootTable();

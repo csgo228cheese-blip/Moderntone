@@ -47,7 +47,7 @@ public final class LocalSteering {
     }
 
     // Ground drag is applied at the end of each tick. getDeltaMovement already includes it.
-    static Step choose(Vec3 delta, Vec3 velocity, float yaw, MotionForecast.Ground ground, Predicate<Vec3> safe) {
+    public static Step choose(Vec3 delta, Vec3 velocity, float yaw, MotionForecast.Ground ground, Predicate<Vec3> safe) {
         Vec3 drift=velocity.multiply(1,0,1).scale(MotionForecast.coast(1,ground.drag()));
         Vec3 remaining=delta.subtract(drift);
         double desired=Math.toDegrees(Math.atan2(-remaining.x,remaining.z));

@@ -76,6 +76,31 @@ final class Survival {
         return "Взрыв ≈ "+Math.round(blast)+" HP"+(arrow==null ? "" : ", стрела через "+arrowTime+" т.");
     }
 
+    boolean confined(Threats.Contact enemy) {
+        var p=ctx.player();
+        if (!p.onGround() || p.isInWater() || arrow!=null || blast>0 || enemy.explosive() || enemy.ranged()
+                || Math.abs(enemy.now().y-p.getY())>0.85 || enemy.distance(p.position())>6.6) return false;
+        var forward=enemy.now().subtract(p.position()).multiply(1,0,1).normalize();
+        if (Math.max(Math.abs(forward.x),Math.abs(forward.z))<0.91) return false;
+        var side=Math.abs(forward.z)>Math.abs(forward.x) ? Direction.EAST : Direction.NORTH;
+        var at=ctx.playerFeet();
+        var next=at.relative(side==Direction.EAST ? (forward.z>0 ? Direction.SOUTH : Direction.NORTH)
+                : (forward.x>0 ? Direction.EAST : Direction.WEST));
+        return !open(at.relative(side)) && !open(at.relative(side.getOpposite()))
+                && !open(next.relative(side)) && !open(next.relative(side.getOpposite()));
+    }
+
+    boolean canDuel() {
+        if (!Baritone.settings().defensiveCombat.value || ctx.player().getHealth()<14) return false;
+        var inv=ctx.player().getInventory();
+        for (int i=0;i<9;i++) {
+            ItemStack stack=inv.getItem(i);
+            if ((stack.is(net.minecraft.tags.ItemTags.SWORDS) || stack.is(net.minecraft.tags.ItemTags.AXES))
+                    && !baritone.utils.ToolSet.protectedTool(stack)) return true;
+        }
+        return false;
+    }
+
     boolean combat(List<Threats.Contact> threats,int tick) {
         var p=ctx.player();
         if (!Baritone.settings().defensiveCombat.value || threats.size()!=1 || arrow!=null || blast>0
@@ -157,6 +182,7 @@ final class Survival {
     }
 
     void reset() {
+        seal=null;
         release();
         cover = null;
         arrow=null; nextStrike=aimSince=0; blast=0;
@@ -285,9 +311,36 @@ final class Survival {
         return true;
     }
 
+    private BlockPos seal;
+    private int sealUntil;
+
+    BlockPos protectedSeal() {
+        return seal!=null && ctx.player().tickCount<sealUntil ? seal : null;
+    }
+
+    boolean blockedBySeal(Threats.Contact contact) {
+        var block=protectedSeal();
+        if (block==null || contact.ranged() || contact.explosive() || !ctx.world().getBlockState(block)
+                .isCollisionShapeFullBlock(ctx.world(),block)) return false;
+        var from=ctx.player().position().add(0,0.45,0);
+        return new AABB(block).clip(from,contact.now().add(0,0.45,0)).isPresent()
+                && ctx.world().getBlockState(block.above(2)).isCollisionShapeFullBlock(ctx.world(),block.above(2));
+    }
+
+    boolean sealPassage(Threats.Contact contact,int tick) {
+        if (!Baritone.settings().survivalGuard.value || !confined(contact)) return false;
+        var feet=ctx.playerFeet();
+        if (ctx.world().isEmptyBlock(feet.above(2))) return false;
+        return cover(contact,tick,true);
+    }
+
     boolean barrier(Threats.Contact creeper, int tick) {
+        return cover(creeper,tick,false);
+    }
+
+    private boolean cover(Threats.Contact creeper,int tick,boolean tunnel) {
         var p = ctx.player();
-        if (!Baritone.settings().creeperCover.value || !Baritone.settings().allowPlace.value
+        if (!tunnel && !Baritone.settings().creeperCover.value || !Baritone.settings().allowPlace.value
                 || !p.onGround() || tick < cooldown || ctx.minecraft().screen != null || p.isUsingItem()) return false;
         Vec3 foot = p.position().add(0, 0.18, 0);
         Vec3 source = creeper.now().add(0, 0.35, 0);
@@ -307,18 +360,25 @@ final class Survival {
             }
         }
         if (cover == null || !ctx.world().isEmptyBlock(cover) || ++coverTicks > 10) {
+            cover=null;
             cooldown = tick + 25;
             return false;
         }
         Predicate<ItemStack> preferred = s -> Baritone.settings().acceptableThrowawayItems.value.contains(s.getItem()) && solid(s, cover);
-        if (solid(p.getOffhandItem(),cover)) bot.getInputOverrideHandler().preferOffhand();
-        else if (!select(preferred) && !select(s -> solid(s, cover))) return false;
+        if (tunnel && (!ctx.world().getBlockState(cover.above(2)).isCollisionShapeFullBlock(ctx.world(),cover.above(2))
+                || !ctx.world().isEmptyBlock(cover.above()))) return false;
+        if (tunnel ? preferred.test(p.getOffhandItem()) : solid(p.getOffhandItem(),cover)) bot.getInputOverrideHandler().preferOffhand();
+        else if (!select(preferred) && (tunnel || !select(s -> solid(s, cover)))) return false;
         Vec3 top = Vec3.atBottomCenterOf(cover);
         Rotation aim = RotationUtils.calcRotationFromVec3d(ctx.playerHead(), top, ctx.playerRotations());
         bot.getLookBehavior().updateTarget(aim, true);
         if (ctx.objectMouseOver() instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
                 && hit.getDirection() == Direction.UP && hit.getBlockPos().equals(cover.below())) {
             bot.getInputOverrideHandler().setInputForceState(Input.CLICK_RIGHT, true);
+            if (tunnel) {
+                seal=cover;
+                sealUntil=p.tickCount+200;
+            }
             cooldown = tick + 25;
         }
         return true;

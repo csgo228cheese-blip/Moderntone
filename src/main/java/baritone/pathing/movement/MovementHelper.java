@@ -667,7 +667,27 @@ public interface MovementHelper extends ActionCosts, Helper {
         return true;
     }
 
+    // Landing corrections are relative to the current view. Avoid tracking the point
+    // directly under the player's eyes as it passes through the vertical axis.
+    static void correctLanding(IPlayerContext ctx, MovementState state, net.minecraft.world.phys.Vec3 target) {
+        var player=ctx.player();
+        var delta=target.subtract(player.position()).subtract(player.getDeltaMovement()).multiply(1,0,1);
+        double angle=Math.atan2(-delta.x,delta.z)-Math.toRadians(ctx.playerRotations().getYaw());
+        int sector=(int)Math.round(angle/(Math.PI/4));
+        boolean moving=delta.horizontalDistance()>0.09;
+        int forward=moving?(int)Math.round(Math.cos(sector*Math.PI/4)):0;
+        int left=moving?-(int)Math.round(Math.sin(sector*Math.PI/4)):0;
+        state.setInput(Input.MOVE_FORWARD,forward>0).setInput(Input.MOVE_BACK,forward<0)
+                .setInput(Input.MOVE_LEFT,left>0).setInput(Input.MOVE_RIGHT,left<0)
+                .setTarget(new MovementTarget(ctx.playerRotations(),false));
+    }
+
     static void moveTowards(IPlayerContext ctx, MovementState state, BlockPos pos) {
+        if (pos.getY()<ctx.playerFeet().getY()
+                && ctx.player().position().subtract(VecUtils.getBlockPosCenter(pos)).horizontalDistance()<0.78) {
+            correctLanding(ctx,state,VecUtils.getBlockPosCenter(pos));
+            return;
+        }
         state.setTarget(new MovementTarget(
                 RotationUtils.calcRotationFromVec3d(ctx.playerHead(),
                         VecUtils.getBlockPosCenter(pos),

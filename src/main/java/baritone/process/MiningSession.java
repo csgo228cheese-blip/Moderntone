@@ -97,6 +97,7 @@ final class MiningSession {
                 || p.distToCenterSqr(ctx.playerHead()) > 32) return false;
         BlockState state = ctx.world().getBlockState(p);
         return filter.has(state) && state.getDestroySpeed(ctx.world(), p) >= 0
+                && !p.equals(bot.expedition().protectedSeal())
                 && !MovementHelper.avoidBreaking(bot.bsi, p.getX(), p.getY(), p.getZ(), state);
     }
 

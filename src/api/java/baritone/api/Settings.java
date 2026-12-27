@@ -758,6 +758,12 @@ public final class Settings {
     /** Replan around approaching hostiles and retreat when threatened. */
     public final Setting<Boolean> smartMobs = new Setting<>(true);
 
+    /** Allow #mine to borrow matching, recoverable blocks for reversible access. */
+    public final Setting<Boolean> temporarySupports = new Setting<>(true);
+
+    /** Save a short local record of damage and the server death message during a task. */
+    public final Setting<Boolean> deathHistory = new Setting<>(true);
+
     /** Pause at low health or critical hunger. */
     public final Setting<Boolean> survivalGuard = new Setting<>(true);
 

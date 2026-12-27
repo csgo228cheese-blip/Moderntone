@@ -1260,9 +1260,9 @@ index da4716d9..ad46d6dd 100644
          boolean off = p.getOffhandItem().is(Items.SHIELD);
          if (!off && p.getInventory().getNonEquipmentItems().stream().noneMatch(s -> s.is(Items.SHIELD))) return false;
 @@ -214,7 +214,7 @@ final class Survival {
-     boolean barrier(Threats.Contact creeper, int tick) {
+     private boolean cover(Threats.Contact creeper,int tick,boolean tunnel) {
          var p = ctx.player();
-         if (!Baritone.settings().creeperCover.value || !Baritone.settings().allowPlace.value
+         if (!tunnel && !Baritone.settings().creeperCover.value || !Baritone.settings().allowPlace.value
 -                || !p.onGround() || tick < cooldown || ctx.minecraft().screen != null || p.isUsingItem()) return false;
 +                || !p.onGround() || tick < cooldown || ctx.minecraft().gui.screen() != null || p.isUsingItem()) return false;
          Vec3 foot = p.position().add(0, 0.18, 0);
@@ -2091,8 +2091,8 @@ index 8ce9ca39..6068feb9 100644
                      return true;
                  }
                  clearKeys();
--                behavior.baritone.getLookBehavior().updateTarget(RotationUtils.calcRotationFromVec3d(ctx.playerHead(), data.getA(), ctx.playerRotations()), false);
-+                behavior.baritone.getLookBehavior().updateTarget(RotationUtils.calcRotationFromVec3d(ctx.playerHead(), data.first(), ctx.playerRotations()), false);
+-                behavior.baritone.getLookBehavior().updateTarget(RotationUtils.calcRotationFromVec3d(ctx.playerHead(), data.getA(), ctx.playerRotations()).withPitch(ctx.playerRotations().getPitch()), false);
++                behavior.baritone.getLookBehavior().updateTarget(RotationUtils.calcRotationFromVec3d(ctx.playerHead(), data.first(), ctx.playerRotations()).withPitch(ctx.playerRotations().getPitch()), false);
                  behavior.baritone.getInputOverrideHandler().setInputForceState(Input.MOVE_FORWARD, true);
                  return true;
              }

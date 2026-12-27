@@ -3,12 +3,12 @@ param(
     [Parameter(Mandatory,ParameterSetName='Baseline')][switch]$Baseline,
     [string]$PolyMC = "$env:APPDATA\PolyMC",
     [string]$Instance = '1.21.11',
-    [string]$Jdk = $env:JAVA_HOME,
+    [string]$Jdk,
     [switch]$Minimal,
     [switch]$Walk,
     [switch]$RoutesOnly,
     [switch]$ExtendedOnly,
-    [ValidateSet(26,32,36,37,40,45,46,47)][int]$StartPhase = 26,
+    [ValidateSet(26,32,36,37,40,45,46,47,49,51,52,54,55,56,57)][int]$StartPhase = 26,
     [switch]$ReuseClient,
     [switch]$GuardOnly,
     [switch]$TerrainOnly,
@@ -26,6 +26,8 @@ $components = (Get-Content -LiteralPath "$profilePath/mmc-pack.json" -Raw | Conv
 $mc = ($components | Where-Object uid -EQ 'net.minecraft').version
 if ($mc -notin @('1.21.11','26.2','26.3')) { throw "Unsupported version $mc" }
 $modern = $mc -ne '1.21.11'
+$java = if ($modern) { '25' } else { '21' }
+$Jdk = & "$PSScriptRoot/find-jdk.ps1" -Jdk $Jdk -java $java
 $gamePath = "$profilePath/minecraft"
 if (!(Test-Path -LiteralPath "$gamePath/mods")) { $gamePath = "$profilePath/.minecraft" }
 $run = (New-Item -ItemType Directory -Force "$PSScriptRoot/../.gradle/smoke/$([guid]::NewGuid().ToString('N'))").FullName

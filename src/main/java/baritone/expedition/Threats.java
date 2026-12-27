@@ -63,6 +63,55 @@ final class Threats {
     }
 
     private final List<Contact> contacts = new ArrayList<>();
+    private final List<String> names=new ArrayList<>();
+    private List<BlockPos> sources=List.of();
+    private int refreshSources;
+
+    private void refreshSources(IPlayerContext ctx) {
+        if (refreshSources-->0) return;
+        refreshSources=19;
+        var feet=ctx.playerFeet();
+        var found=new ArrayList<BlockPos>();
+        var chunks=ctx.world().getChunkSource();
+        for (int dx=-2;dx<=2;dx++) for (int dz=-2;dz<=2;dz++) {
+            var chunk=chunks.getChunk((feet.getX()>>4)+dx,(feet.getZ()>>4)+dz,
+                    net.minecraft.world.level.chunk.status.ChunkStatus.FULL,false);
+            if (chunk==null) continue;
+            for (var p:chunk.getBlockEntitiesPos()) {
+                if (p.distSqr(feet)>36*36) continue;
+                var state=chunk.getBlockState(p);
+                if (state.is(Blocks.SPAWNER) || state.is(Blocks.TRIAL_SPAWNER) || state.is(Blocks.SCULK_SHRIEKER)
+                        && state.getValue(net.minecraft.world.level.block.SculkShriekerBlock.CAN_SUMMON)) found.add(p.immutable());
+            }
+        }
+        sources=found.stream().sorted(Comparator.comparingDouble(feet::distSqr)).limit(8).toList();
+    }
+
+    int sourceCount() { return sources.size(); }
+    private void applySources(baritone.utils.pathing.Favoring costs) {
+        int range=Math.clamp(baritone.Baritone.settings().mobSpawnerAvoidanceRadius.value,0,24);
+        double factor=baritone.Baritone.settings().mobSpawnerAvoidanceCoefficient.value;
+        if (range==0 || factor<=1) return;
+        for (var center:sources) {
+            for (int x=-range;x<=range;x++) for (int z=-range;z<=range;z++) {
+                int remaining=range*range-x*x-z*z;
+                if (remaining<0) continue;
+                int height=(int)Math.sqrt(remaining);
+                for (int y=-height;y<=height;y++) {
+                    double weight=1+(factor-1)*(1+3.0*(remaining-y*y)/(range*range));
+                    costs.discourage(baritone.api.utils.BetterBlockPos.longHash(center.getX()+x,center.getY()+y,center.getZ()+z),weight);
+                }
+            }
+        }
+    }
+
+    String details(Vec3 player) {
+        StringBuilder s=new StringBuilder("угроз=").append(contacts.size());
+        for (int i=0;i<Math.min(4,contacts.size());i++) {
+            s.append(" ").append(names.get(i)).append("@").append(Math.round(contacts.get(i).now.distanceTo(player)*10)/10.0);
+        }
+        return s.append(" источников=").append(sources.size()).toString();
+    }
 
     private PathExecutor tracked;
     private final java.util.Set<Long> open = new java.util.HashSet<>();
@@ -82,7 +131,9 @@ final class Threats {
     }
 
     void scan(IPlayerContext ctx) {
+        refreshSources(ctx);
         contacts.clear();
+        names.clear();
         var player = ctx.player();
         boolean vulnerable = exposed(player.getHealth(), player.getArmorValue(), player.getFoodData().getFoodLevel());
         ctx.entitiesStream().filter(e -> e instanceof Mob && e.isAlive() && e.distanceToSqr(player) <= 24 * 24)
@@ -101,6 +152,7 @@ final class Threats {
                     Vec3 future = now.add(Math.clamp((now.x - m.xo) * 7, -2, 2), 0,
                             Math.clamp((now.z - m.zo) * 7, -2, 2));
                     boolean charged=m instanceof Creeper c && c.isPowered();
+                    names.add(m.getType().getDescriptionId());
                     contacts.add(new Contact(now, future, charged ? radius+6 : radius, lit, m instanceof Creeper, ranged, charged ? 6 : 3));
                 });
     }
@@ -116,18 +168,25 @@ final class Threats {
     }
 
     void clear() {
-        contacts.clear();
+        clearContacts();
         tracked = null;
         open.clear();
     }
 
     void clearContacts() {
+        sources=List.of();
+        refreshSources=0;
         contacts.clear();
     }
 
     boolean unsafeShortcut(Vec3 player,BlockPos pos) {
-        if (contacts.isEmpty()) return false;
         var point=Vec3.atBottomCenterOf(pos);
+        if (baritone.Baritone.settings().mobSpawnerAvoidanceCoefficient.value>1) {
+            double r=Math.min(16,baritone.Baritone.settings().mobSpawnerAvoidanceRadius.value);
+            for (var source:sources)
+                if (source.distToCenterSqr(point)<Math.min(r*r,source.distToCenterSqr(player)-1)) return true;
+        }
+        if (contacts.isEmpty()) return false;
         for (var c:contacts) {
             double limit=c.explosive || c.ranged ? c.radius : 3.5;
             if (c.distance(point)<Math.min(limit,c.distance(player)-0.1)) return true;
@@ -140,6 +199,7 @@ final class Threats {
     }
 
     void apply(Favoring costs, Vec3 player, boolean retreat) {
+        applySources(costs);
         for (Contact c : contacts) {
             BlockPos center = BlockPos.containing(c.now);
             int r = (int) Math.ceil(c.radius) + 2;

@@ -27,6 +27,17 @@ import java.util.Set;
 import static org.junit.Assert.*;
 
 public class WorkPlanTest {
+    @Test public void seamAimingDoesNotRequireLargeTurns() {
+        for (int angle=0;angle<360;angle++) for (int radius=100;radius<=346;radius+=3) {
+            double r=radius/1000.0, inset=TreePlan.seamInset(r);
+            double x=r*Math.cos(Math.toRadians(angle)),z=r*Math.sin(Math.toRadians(angle));
+            for (int i:new int[]{-1,1}) for (int j:new int[]{-1,1}) {
+                double yaw=Math.atan2(x-i*inset,z-j*inset)-Math.atan2(x,z);
+                assertTrue(Math.abs(Math.IEEEremainder(Math.toDegrees(yaw),360))<8);
+            }
+        }
+    }
+
     @Test public void collisionForecastUsesSpeedAndBrakesNearGoal() {
         var simulation = new PushSimulation();
         Vec3 heading = new Vec3(0, 0, 1);

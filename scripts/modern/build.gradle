@@ -3,7 +3,7 @@ plugins {
 }
 def mc = providers.gradleProperty('mc').getOrElse('26.3')
 if (!(mc in ['26.2','26.3'])) throw new GradleException("Unsupported game version ${mc}")
-version = "1.3.0-mc${mc}"
+version = "1.4.0-mc${mc}"
 repositories {
     mavenCentral()
     maven { url='https://babbaj.github.io/maven/'; content { includeGroup 'dev.babbaj' } }

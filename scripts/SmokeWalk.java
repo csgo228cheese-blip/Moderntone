@@ -31,6 +31,7 @@ final class SmokeWalk {
     private int sprintGaps, cruiseTicks;
     private double originX, originZ, routeX, routeZ, crossTrack;
     private boolean measuring;
+    private int supportsSeen;
     private int backTaps, sideTaps, pushStrafes;
     private double localTurn, pushTurn, lastPushYaw;
     private final Object backward, leftward, rightward;
@@ -173,6 +174,17 @@ final class SmokeWalk {
     }
 
     boolean sample(Object client, Object screen, Object overlay) throws Exception {
+        if (phase==58 && sent && screen!=null) {
+            try (var files=java.nio.file.Files.walk(java.nio.file.Path.of("."),12)) {
+                var report=files.filter(f->f.endsWith("moderntone-last-death.txt")).findFirst().orElseThrow();
+                var lines=java.nio.file.Files.readAllLines(report);
+                if (lines.size()<3 || !lines.getFirst().contains("SmokeTest") || !lines.getLast().contains("HP="))
+                    throw new IllegalStateException("Invalid incident report "+lines);
+                System.out.println("SMOKE incident history OK lines="+lines.size());
+                System.out.println("SMOKE PASS extended");
+                return true;
+            }
+        }
         if (screen != null || overlay != null) return false;
         Object player = client.getClass().getField("field_1724").get(client);
         if (player == null) return false;
@@ -195,6 +207,13 @@ final class SmokeWalk {
                 if (phase==45) prepareSlime(player);
                 if (phase==46) prepareVein(player);
                 if (phase==47) prepareShortSteps(player);
+                if (phase==49) prepareAccess(player,true);
+                if (phase==51) prepareGroup(player);
+                if (phase==52) prepareShelf(player);
+                if (phase==54) prepareTunnel(player);
+                if (phase==55) prepareSources(player);
+                if (phase==56) prepareSeal(player);
+                if (phase==57) prepareDescent(player);
                 if (phase==32) send(player,"give @s diamond_axe","give @s spruce_sapling","fill 0 -60 3 0 -58 3 spruce_log");
                 if (phase==36) send(player,"tp @s 0.5 -60 0.5 0 15","summon cow 0.5 -60 2.5 {PersistenceRequired:1b}","attribute @e[type=cow,limit=1,sort=nearest] minecraft:movement_speed base set 0","fill 0 -60 5 0 -58 5 bedrock");
                 if (phase==37) {
@@ -740,6 +759,58 @@ final class SmokeWalk {
         slime=null;
     }
 
+    private void prepareShelf(Object player) throws Exception {
+        send(player,"difficulty peaceful","clear @s","kill @e[type=item]","tp @s 0.5 -60 0.5 0 0",
+                "fill -3 -60 -3 3 -55 4 air","setblock 1 -58 0 bedrock",
+                "summon item 1.5 -57 0.5 {Item:{id:'minecraft:diamond',count:2},Motion:[0.0d,0.0d,0.0d]}");
+        airTicks=0;
+    }
+
+    private void prepareTunnel(Object player) throws Exception {
+        send(player,"difficulty normal","clear @s","give @s diamond_sword","time set midnight",
+            "fill -1 -61 -5 1 -58 14 bedrock","fill 0 -60 -5 0 -59 13 air","fill 0 -64 -5 0 -61 -2 air",
+            "tp @s 0.5 -60 0.5 0 0");
+    }
+
+    private void prepareSeal(Object player) throws Exception {
+        send(player,"difficulty normal","clear @s","give @s cobblestone 8","give @s diamond_pickaxe",
+                "fill -8 -60 -8 8 -55 25 air","fill -1 -61 -3 5 -58 9 bedrock",
+                "fill 0 -60 -2 0 -59 8 air","fill 1 -60 -1 4 -59 -1 stone","tp @s 0.5 -60 0.5 0 0");
+    }
+
+    private void prepareDescent(Object player) throws Exception {
+        send(player,"difficulty peaceful","clear @s","fill -8 -60 -8 8 -47 25 air",
+                "fill -2 -60 -1 2 -55 1 bedrock","fill -2 -60 2 2 -57 3 bedrock",
+                "fill -2 -60 4 2 -58 5 bedrock","fill -2 -60 6 2 -60 7 bedrock",
+                "tp @s 0.5 -54 0.5 0 0");
+        localTurn=0;
+    }
+
+    private void prepareSources(Object player) throws Exception {
+        send(player,"difficulty peaceful","clear @s","give @s diamond_pickaxe",
+            "fill -8 -60 -6 8 -56 26 air","fill -8 -61 -6 8 -61 26 grass_block",
+            "setblock 0 -60 4 infested_stone","setblock 0 -59 4 infested_deepslate",
+            "setblock 4 -60 10 spawner","setblock 5 -60 11 trial_spawner","setblock 6 -60 12 sculk_shrieker[can_summon=true]",
+            "tp @s 0.5 -60 0.5 0 0");
+        bypassWidth=0;
+    }
+
+    private void prepareGroup(Object player) throws Exception {
+        send(player,"time set midnight","difficulty normal","clear @s","tp @s 0.5 -60 0.5 0 0",
+                "fill -12 -60 -12 12 -53 25 air","fill -12 -61 -12 12 -61 25 grass_block",
+                "fill -2 -60 -3 2 -58 -3 bedrock",
+                "summon zombie 2.0 -60 6.5 {PersistenceRequired:1b}",
+                "summon zombie -1.0 -60 6.5 {PersistenceRequired:1b}");
+    }
+
+    private void prepareAccess(Object player,boolean silk) throws Exception {
+        supportsSeen=0;
+        send(player,"difficulty peaceful","clear @s","kill @e[type=item]","tp @s 0.5 -60 0.5 0 0",
+                "fill -4 -60 -4 4 -49 4 air","fill -4 -61 -4 4 -61 4 grass_block",
+                "give @s diamond_pickaxe"+(silk?"[enchantments={silk_touch:1}]":""),
+                "give @s iron_ore 2","fill 0 -53 1 1 -53 1 iron_ore");
+    }
+
     private void prepareShortSteps(Object player) throws Exception {
         send(player,"clear @s","kill @e[type=item]","tp @s 0.5 -60 0.5 0 1",
                 "summon item 0.5 -60 -1.5 {Item:{id:'minecraft:raw_iron',count:1},Motion:[0.0d,0.0d,0.0d]}");
@@ -789,6 +860,25 @@ final class SmokeWalk {
                 case 38 -> execute("mine diamond_ore");
                 case 39 -> execute("mine stone");
                 case 45 -> execute("goto 0 -60 28");
+                case 51 -> execute("goto 0 -60 23");
+                case 52,53 -> execute("mine diamond_ore 2");
+                case 54 -> {
+                    send(player,"summon zombie 0.5 -60 5.5 {PersistenceRequired:1b}");
+                    execute("goto 0 -60 11");
+                }
+                case 55,58 -> execute("goto 0 -60 23");
+                case 56 -> {
+                    send(player,"summon zombie 0.5 -60 5.5 {PersistenceRequired:1b}");
+                    execute("goto 4 -60 -1");
+                }
+                case 57 -> execute("goto 0 -60 13");
+                case 49,50 -> {
+                    if (count(player,"field_8599")!=2) throw new IllegalStateException("Missing supports");
+                    execute("set mineScanDroppedItems true");
+                    execute("set mineMaxOreLocationsCount 64");
+                    execute("set exploreForBlocks false");
+                    execute("mine iron_ore 4");
+                }
                 case 47 -> {
                     if (Math.hypot(px-0.5,pz-0.5)>0.05) throw new IllegalStateException("Drift after completed task "+px+", "+pz);
                     execute("mine iron_ore 1");
@@ -1064,8 +1154,116 @@ final class SmokeWalk {
                 if (px>-0.05) return false;
                 if (sideTaps==0) throw new IllegalStateException("Missing sidestep");
                 System.out.printf("SMOKE short steps OK back=%d right=%d maxYaw=%.2f%n",backTaps,sideTaps,localTurn);
-                System.out.println("SMOKE PASS extended");
-                return true;
+                prepareAccess(player,true);
+            }
+            case 49,50 -> {
+                int stock=count(player,"field_8599");
+                int placed=0;
+                for (int x=-1;x<=1;x++) for (int z=-1;z<=1;z++)
+                    for (int y=-60;y<=-59;y++) if (!empty(world,x,y,z)) placed++;
+                supportsSeen=Math.max(supportsSeen,placed);
+                double y=(double)call(player,"method_23318");
+                boolean active=(boolean)call(call(primary,"getMineProcess"),"isActive");
+                if (elapsed%20==0) System.out.printf("SMOKE loan phase=%d y=%.2f stock=%d placed=%d active=%s%n",phase,y,stock,placed,active);
+                if (phase==49) {
+                    if (active || elapsed<50) return false;
+                    if (supportsSeen!=2 || placed!=0 || stock!=4 || Math.abs(y+60)>0.01 ||
+                            !empty(world,0,-53,1) || !empty(world,1,-53,1))
+                        throw new IllegalStateException("Support recovery failed "+supportsSeen+" "+placed+" "+stock+" "+y);
+                    System.out.println("SMOKE recovered supports OK");
+                    prepareAccess(player,false);
+                    break;
+                }
+                if (supportsSeen!=0 || stock!=2) throw new IllegalStateException("Irreversible placement");
+                if (elapsed<110) return false;
+                execute("cancel");
+                System.out.println("SMOKE irreversible placement rejected OK");
+                prepareGroup(player);
+            }
+            case 51 -> {
+                if (hp<19.99 || elapsed>180) throw new IllegalStateException("Group escape failed, health="+hp);
+                double nearest=100;
+                int mobs=0;
+                for (var entity:(Iterable<?>)call(world,"method_18112")) {
+                    if (!entity.getClass().getName().equals("net.minecraft.class_1642")) continue;
+                    nearest=Math.min(nearest,distance(entity,px,pz));
+                    mobs++;
+                }
+                if (mobs!=2 || nearest<1.6) throw new IllegalStateException("Unsafe group encounter "+mobs+" "+nearest);
+                if (Math.abs(px-0.5)<6 || nearest<6) return false;
+                System.out.printf("SMOKE group escape OK x=%.2f z=%.2f hp=%.1f%n",px,pz,hp);
+                execute("cancel");
+                send(player,"kill @e[type=zombie]");
+                prepareShelf(player);
+            }
+            case 52,53 -> {
+                double y=(double)call(player,"method_23318");
+                if (phase==52 && !(boolean)call(player,"method_24828") && y>-59.2) airTicks++;
+                if (phase==52 && elapsed<50) System.out.printf("SMOKE shelf t=%d y=%.3f airborne=%d%n",elapsed,y,airTicks);
+                if (elapsed>175) throw new IllegalStateException("Pickup timeout "+phase);
+                if (count(player,"field_8477")<2 || (boolean)call(call(primary,"getMineProcess"),"isActive")) return false;
+                if (phase==52) {
+                    // Item pickup can be acknowledged before the player reaches the apex.
+                    if (!(boolean)call(player,"method_24828")) return false;
+                    if (airTicks==0 || empty(world,1,-58,0)) throw new IllegalStateException("No shelf jump");
+                    System.out.println("SMOKE jump pickup OK");
+                    send(player,"clear @s","give @s diamond_pickaxe","fill -1 -60 -1 1 -58 3 bedrock",
+                            "fill 0 -60 0 0 -59 2 air","setblock 0 -60 1 stone","tp @s 0.5 -60 0.5 0 0",
+                            "summon item 0.5 -60 2.5 {Item:{id:'minecraft:diamond',count:2},Motion:[0.0d,0.0d,0.0d]}");
+                    break;
+                }
+                if (!empty(world,0,-60,1)) throw new IllegalStateException("No access cut");
+                System.out.println("SMOKE cut pickup OK");
+                prepareTunnel(player);
+            }
+            case 54 -> {
+                if (pz < -0.65 || (double)call(player,"method_23318") < -60.01 || hp<14 || elapsed>250)
+                    throw new IllegalStateException("Tunnel defence failed z="+pz+" hp="+hp);
+                if (pz<10.8) return false;
+                for (var entity:(Iterable<?>)call(world,"method_18112"))
+                    if (entity.getClass().getName().equals("net.minecraft.class_1642") && (float)call(entity,"method_6032")>0)
+                        throw new IllegalStateException("Left attacker alive");
+                System.out.println("SMOKE tunnel defence OK hp="+hp);
+                execute("cancel");
+                prepareSources(player);
+            }
+            case 55 -> {
+                bypassWidth=Math.max(bypassWidth,0.5-px);
+                if (elapsed==50) execute("why");
+                if (pz<22.8) return false;
+                if (empty(world,0,-60,4) || empty(world,0,-59,4) || bypassWidth<2)
+                    throw new IllegalStateException("Missed source detour "+bypassWidth);
+                System.out.println("SMOKE spawner detour OK width="+bypassWidth);
+                execute("cancel");
+                prepareSeal(player);
+            }
+            case 56 -> {
+                if (hp<19.99 || elapsed>260) throw new IllegalStateException("Failed to block pursuer "+hp);
+                if (px<3.98) return false;
+                if (empty(world,0,-60,1) && empty(world,0,-60,2))
+                    throw new IllegalStateException("Missing barrier");
+                System.out.println("SMOKE tunnel seal and alternate dig OK");
+                execute("cancel");
+                prepareDescent(player);
+            }
+            case 57 -> {
+                double turn=Math.abs(Math.IEEEremainder((float)call(player,"method_36454"),360));
+                double pitch=Math.abs((float)call(player,"method_36455"));
+                localTurn=Math.max(localTurn,turn);
+                System.out.printf("SMOKE descent t=%d z=%.2f y=%.2f yaw=%.2f pitch=%.2f%n",elapsed,pz,call(player,"method_23318"),turn,pitch);
+                if (turn>50 || pitch>38 || hp<19.99 || elapsed>200)
+                    throw new IllegalStateException("Descent tick="+elapsed+" yaw="+turn+" pitch="+pitch+" hp="+hp);
+                if (pz<12.8) return false;
+                System.out.println("SMOKE stepped descent OK maxYaw="+localTurn);
+                execute("cancel");
+                send(player,"tp @s 0.5 -60 10.5 0 0");
+            }
+            case 58 -> {
+                if (elapsed>=50 && !sent) {
+                    send(player,"kill @s");
+                    sent=true;
+                }
+                return false;
             }
         }
         phase++;

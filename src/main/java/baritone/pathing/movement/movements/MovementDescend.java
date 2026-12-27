@@ -241,6 +241,10 @@ public class MovementDescend extends Movement {
         if (safeMode()) {
             double destX = (src.getX() + 0.5) * 0.17 + (dest.getX() + 0.5) * 0.83;
             double destZ = (src.getZ() + 0.5) * 0.17 + (dest.getZ() + 0.5) * 0.83;
+            if (Math.hypot(destX-ctx.player().getX(),destZ-ctx.player().getZ())<0.78) {
+                MovementHelper.correctLanding(ctx,state,new Vec3(destX,dest.getY(),destZ));
+                return state;
+            }
             state.setTarget(new MovementState.MovementTarget(
                     RotationUtils.calcRotationFromVec3d(ctx.playerHead(),
                             new Vec3(destX, dest.getY(), destZ),

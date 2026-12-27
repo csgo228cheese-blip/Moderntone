@@ -37,7 +37,7 @@ public final class DefaultCommands {
                 new GoalCommand(baritone),
                 new GotoCommand(baritone),
                 new PushCommand(baritone),
-                new ExpeditionCommand(baritone,"why","Причины действий и последней смены маршрута"),
+                new ExpeditionCommand(baritone,"why","Причины действий, #why death — последняя смерть","death"),
                 new ExpeditionCommand(baritone,"escape","Выход на поверхность или отход от опасности"),
                 new ExpeditionCommand(baritone,"lumber","Заготовка брёвен и пересадка","[количество]"),
                 new PathCommand(baritone),

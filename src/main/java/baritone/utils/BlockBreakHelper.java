@@ -81,6 +81,11 @@ public final class BlockBreakHelper {
         boolean isBlockTrace = trace != null && trace.getType() == HitResult.Type.BLOCK;
 
         if (isBlockTrace) {
+            var hit=((BlockHitResult)trace).getBlockPos();
+            if (ctx.world().getBlockState(hit).getBlock() instanceof net.minecraft.world.level.block.InfestedBlock) {
+                if (wasHitting) stopBreakingBlock();
+                return;
+            }
             boolean continuing = wasHitting;
             ctx.playerController().setHittingBlock(wasHitting);
             if (!wasHitting && (!held || expected == null)) {

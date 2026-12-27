@@ -114,7 +114,7 @@ public class MovementFall extends Movement {
         if (targetRotation != null) {
             state.setTarget(new MovementTarget(targetRotation, true));
         } else {
-            state.setTarget(new MovementTarget(toDest, false));
+            state.setTarget(new MovementTarget(toDest.withPitch(ctx.playerRotations().getPitch()), false));
         }
         if (playerFeet.equals(dest) && (ctx.player().position().y - playerFeet.getY() < 0.094 || isWater)) { // 0.094 because lilypads
             if (isWater) { // only match water, not flowing water (which we cannot pick up with a bucket)
@@ -154,7 +154,10 @@ public class MovementFall extends Movement {
         }
         if (targetRotation == null) {
             Vec3 destCenterOffset = new Vec3(destCenter.x + 0.125 * avoid.getX(), destCenter.y, destCenter.z + 0.125 * avoid.getZ());
-            state.setTarget(new MovementTarget(RotationUtils.calcRotationFromVec3d(ctx.playerHead(), destCenterOffset, ctx.playerRotations()), false));
+            if (destCenterOffset.subtract(ctx.player().position()).horizontalDistance()<0.85)
+                MovementHelper.correctLanding(ctx,state,destCenterOffset);
+            else state.setTarget(new MovementTarget(RotationUtils.calcRotationFromVec3d(ctx.playerHead(),
+                    destCenterOffset,ctx.playerRotations()).withPitch(ctx.playerRotations().getPitch()),false));
         }
         return state;
     }

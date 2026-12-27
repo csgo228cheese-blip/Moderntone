@@ -18,6 +18,8 @@
 package baritone.expedition;
 
 import baritone.Baritone;
+import baritone.utils.GameAccess;
+import baritone.api.utils.RotationUtils;
 import baritone.api.utils.input.Input;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
@@ -46,6 +48,13 @@ public final class Expedition extends BaritoneProcessHelper {
     private final Survival survivalActions;
     private TerrainMemory memory;
     private JobJournal journal;
+    private IncidentHistory incidents;
+
+    public void death(String message) {
+        if (incidents==null || !Baritone.settings().deathHistory.value) return;
+        try { incidents.death(tick,message); }
+        catch (IOException ex) { logDirect("Не удалось записать обстоятельства смерти: "+ex.getMessage()); }
+    }
     private String lastDecision="Ожидание";
 
     public void rememberJob(String job) {
@@ -68,6 +77,9 @@ public final class Expedition extends BaritoneProcessHelper {
     private int tick;
     private int scanAt;
     private int replanAt;
+    private int duelDeadline;
+    private BlockPos escapeLeg;
+    private int escapeUntil, escapeRetry;
     private int retreatAt;
     private int retryAt;
     private boolean retreating;
@@ -98,6 +110,7 @@ public final class Expedition extends BaritoneProcessHelper {
             // The upstream cache groups unrelated Realms under the same directory.
             Path directory = data == null || server != null && server.isRealm() ? null : data.directory;
             try {
+                incidents=new IncidentHistory(directory);
                 memory = new TerrainMemory(directory);
                 journal = new JobJournal(directory);
             } catch (IOException e) {
@@ -110,7 +123,17 @@ public final class Expedition extends BaritoneProcessHelper {
             memory.prune(System.currentTimeMillis());
             save();
         }
-        if (!ctx.player().isAlive()) stop();
+        var p=ctx.player();
+        if (incidents!=null && Baritone.settings().deathHistory.value && p.isAlive()
+                && incidents.due(tick,isActive(),p.getHealth())) {
+            String action=baritone.getMineProcess().isActive() ? baritone.getMineProcess().decision()
+                    : baritone.push().isActive() ? "push" : status;
+            incidents.record(tick,p.getHealth(),"еда="+p.getFoodData().getFoodLevel()+" воздух="+p.getAirSupply()
+                    +" огонь="+p.isOnFire()+" лава="+p.isInLava()+" щит="+p.isBlocking()
+                    +" позиция="+ctx.playerFeet().toShortString()+" "+threats.details(p.position())
+                    +" "+survivalActions.assessment()+" "+action+" / "+lastDecision);
+        }
+        if (!p.isAlive()) stop();
         if (tick >= dangerUntil) danger = null;
     }
 
@@ -130,6 +153,7 @@ public final class Expedition extends BaritoneProcessHelper {
         backpack.reset();
         memory = null;
         journal=null;
+        incidents=null;
         world = null;
         tick = 0;
     }
@@ -141,6 +165,8 @@ public final class Expedition extends BaritoneProcessHelper {
         backpack.interrupt();
         threats.clear();
         taskGoal=null; bypass=null;
+        escapeLeg=null;
+        duelDeadline=escapeUntil=escapeRetry=0;
         retreating = false;
         ownGoal = null;
         travelCommand = null;
@@ -168,6 +194,8 @@ public final class Expedition extends BaritoneProcessHelper {
         return pos.equals(danger) || threats.unsafeShortcut(ctx.player().position(),pos)
                 || memory!=null && Baritone.settings().rememberTerrain.value && memory.dangerous(pos);
     }
+
+    public BlockPos protectedSeal() { return survivalActions.protectedSeal(); }
 
     public boolean travelling() { return ownGoal != null; }
 
@@ -248,6 +276,7 @@ public final class Expedition extends BaritoneProcessHelper {
             return ownGoal == null ? new PathingCommand(null, DEFER) : travelCommand;
         }
         var nearby = threats.nearby(player.position(), retreating);
+        if (survivalActions.protectedSeal()!=null) nearby=nearby.stream().filter(c->!survivalActions.blockedBySeal(c)).toList();
         if (!retreating && ownGoal==null) {
             taskGoal=baritone.getCustomGoalProcess().isActive() ? baritone.getCustomGoalProcess().getGoal() : path.getGoal();
         }
@@ -263,8 +292,65 @@ public final class Expedition extends BaritoneProcessHelper {
             backpack.tick();
             return new PathingCommand(null,REQUEST_PAUSE);
         }
+        boolean tunnel=survival && !depot.inMenu() && !nearby.isEmpty()
+                && nearby.stream().noneMatch(c->c.ranged() || c.explosive()) && survivalActions.confined(nearby.getFirst());
+        if (!tunnel) duelDeadline=0;
+        if (tunnel && duelDeadline==0) duelDeadline=tick+100;
+        if (tunnel && tick<duelDeadline && nearby.size()==1 && survivalActions.canDuel() && !GameAccess.screen(ctx)) {
+            survivalActions.endCover();
+            var command=hold("Держу проход и атакую с места.");
+            if (!survivalActions.combat(nearby,tick)) {
+                var aim=nearby.getFirst().now().add(0,1.25,0);
+                baritone.getLookBehavior().updateTarget(RotationUtils.calcRotationFromVec3d(
+                        ctx.playerHead(),aim,ctx.playerRotations()),true);
+            }
+            return command;
+        }
+        if (tunnel) {
+            baritone.getInputOverrideHandler().clearAllKeys();
+            if (survivalActions.sealPassage(nearby.getFirst(),tick)) {
+                release();
+                announce("Перекрываю узкий проход перед мобом.");
+                return new PathingCommand(null,REQUEST_PAUSE);
+            }
+        }
         if (survival && !depot.inMenu() && Baritone.settings().smartMobs.value && survivalActions.defend(nearby, tick))
             return hold("Закрываюсь щитом.");
+        boolean outnumbered=nearby.size()>1 || player.getHealth()<14;
+        if (player.getHealth()>=14 && progress.lengthSqr()>0.1 && nearby.stream()
+                .noneMatch(c->MeleeBypass.threatens(c,player.position(),progress))) outnumbered=false;
+        boolean pressured=survival && outnumbered && !depot.inMenu() && !survivalActions.incoming()
+                && !nearby.isEmpty() && nearby.stream().noneMatch(c->c.urgent() || c.explosive() || c.ranged());
+        if (pressured && player.onGround() && !player.isInWater()) {
+            if (player.getHealth()>=14 && progress.lengthSqr()>0.1 && !calcFailed && escapeLeg==null) {
+                if (bypass==null || tick>=bypassUntil || ctx.playerFeet().equals(bypass)
+                        || threats.unsafeShortcut(player.position(),bypass)) {
+                    bypass=MeleeBypass.choose(ctx,nearby,progress);
+                    bypassUntil=tick+55;
+                }
+                if (bypass!=null) {
+                    survivalActions.endCover();
+                    shelteredUntil=0;
+                    retreating=true;
+                    return travel(new GoalBlock(bypass),"Обхожу группу мобов.");
+                }
+            }
+            if (calcFailed || tick>=escapeUntil || ctx.playerFeet().equals(escapeLeg)
+                    || escapeLeg!=null && (threats.unsafeShortcut(player.position(),escapeLeg)
+                    || !ctx.world().isEmptyBlock(escapeLeg))) escapeLeg=null;
+            if (escapeLeg==null && tick>=escapeRetry && !calcFailed) {
+                escapeLeg=EscapePlan.choose(ctx,nearby,player.getHealth()<14 ? Vec3.ZERO : progress);
+                escapeUntil=tick+32;
+                escapeRetry=tick+4;
+            }
+            if (escapeLeg!=null) {
+                bypass=null;
+                retreating=true;
+                shelteredUntil=0;
+                survivalActions.endCover();
+                return travel(new GoalBlock(escapeLeg),"Выбираю путь отхода с учётом следующих поворотов.");
+            }
+        } else escapeLeg=null;
         boolean openingGap = bypass != null && !calcFailed && tick < bypassUntil
                 && nearby.size() == 1 && MeleeBypass.escaping(nearby.getFirst(), player.position(),
                         player.getDeltaMovement(), Vec3.atBottomCenterOf(bypass));
@@ -285,7 +371,8 @@ public final class Expedition extends BaritoneProcessHelper {
                     && nearby.stream().allMatch(c -> c.distance(Vec3.atBottomCenterOf(bypass))>3.6))
                 return travel(new GoalBlock(bypass),"Обхожу угрозу сбоку.");
             bypass=null;
-            if (nearby.isEmpty()) nearby=threats.interceptions(player.position(),progress);
+            if (nearby.isEmpty()) nearby=threats.interceptions(player.position(),progress).stream()
+                    .filter(c->!survivalActions.blockedBySeal(c)).toList();
             if (!nearby.isEmpty() && nearby.stream().noneMatch(c -> MeleeBypass.threatens(c,player.position(),progress))) {
                 nearby=java.util.List.of();
             } else if (!nearby.isEmpty() && !calcFailed) {
@@ -353,7 +440,8 @@ public final class Expedition extends BaritoneProcessHelper {
 
         int hunger = player.getFoodData().getFoodLevel();
         if (survival && !depot.inMenu() && survivalActions.canEat(unfiltered) && survivalActions.eat()) return hold("Ем для восстановления.");
-        if (survival && Baritone.settings().survivalGuard.value && player.getHealth() <= 6 && !depot.inMenu()) {
+        if (survival && Baritone.settings().survivalGuard.value && player.getHealth() <= 6
+                && !player.isInLava() && !player.isOnFire() && !player.isUnderWater() && !depot.inMenu()) {
             return hold("Мало здоровья. Восстановите больше 6 HP для продолжения.");
         }
         if (survival && !depot.active() && !survivalActions.eating()) backpack.auto(tick);
@@ -402,14 +490,16 @@ public final class Expedition extends BaritoneProcessHelper {
         if (memory == null) throw new IllegalArgumentException("Сначала войдите в мир.");
         return switch (label) {
             case "why" -> {
-                if (args.length!=0) throw new IllegalArgumentException("#why");
+                if (args.length==1 && args[0].equals("death"))
+                    yield incidents==null || !Baritone.settings().deathHistory.value ? "История отключена." : incidents.summary();
+                if (args.length!=0) throw new IllegalArgumentException("#why [death]");
                 var path=baritone.getPathingBehavior();
                 var route=path.getCurrent();
                 var action=baritone.push().isActive() ? baritone.push().progress() : baritone.getMineProcess().isActive()
                         ? baritone.getMineProcess().decision() : "Цель "+path.getGoal();
                 yield status+". "+(backpack.status().isBlank() ? "" : backpack.status()+". ")+action+". Прямой участок до "+(route==null || route.directEnd()<0 ? "—"
                         : route.getPath().positions().get(route.directEnd()).toShortString())
-                        +". "+survivalActions.assessment()+". Угроз "+threats.count()+". Последняя реакция: "+lastDecision+". "+path.stepMemory().reason()
+                        +". "+survivalActions.assessment()+". Угроз "+threats.count()+", источников "+threats.sourceCount()+". Последняя реакция: "+lastDecision+". "+path.stepMemory().reason()
                         +". Сохранено: "+(journal==null || journal.pending()==null ? "—" : journal.pending());
             }
             case "escape" -> {

@@ -18,6 +18,7 @@
 package baritone.process;
 
 import baritone.Baritone;
+import static baritone.api.pathing.movement.ActionCosts.COST_INF;
 import baritone.pathing.path.LocalSteering;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalComposite;
@@ -48,6 +49,8 @@ final class DropCollector {
     private double bestDistance;
     private int clock, idle, nextDiscard;
     private boolean alternate;
+    private int jumps, nextJump;
+    private final Set<BlockPos> missedStances=new HashSet<>();
     private boolean collecting;
     private PathingCommand route;
 
@@ -153,16 +156,53 @@ final class DropCollector {
         }
     }
 
+    static boolean jumpIntersects(AABB body,AABB item,double rise) {
+        var reach=body.inflate(1,0.5,1);
+        return !reach.intersects(item) && item.minY>=reach.maxY && reach.move(0,rise,0).intersects(item);
+    }
+
+    private boolean jumpForDrop() {
+        var player=ctx.player();
+        if (jumps>=2 || clock<nextJump || !player.onGround() || player.isInWater()
+                || player.isPassenger() || player.getDeltaMovement().horizontalDistance()>0.065) return false;
+        var box=player.getBoundingBox();
+        if (!jumpIntersects(box,target.getBoundingBox(),1.24)
+                || !ctx.world().noCollision(player,box.expandTowards(0,1.26,0))
+                || bot.expedition().unsafeShortcut(ctx.playerFeet())) return false;
+        bot.getPathingBehavior().cancelSegmentIfSafe();
+        bot.getInputOverrideHandler().clearAllKeys();
+        bot.getInputOverrideHandler().setInputForceState(baritone.api.utils.input.Input.JUMP,true);
+        route=null;
+        nextJump=clock+16;
+        jumps++;
+        return true;
+    }
+
     private PathingCommand approach(BlockPos at) {
         // Use the same pickup volume as Player.aiStep, projected onto walkable feet positions.
         List<GoalBlock> goals = new ArrayList<>();
-        if (!alternate) {
+        boolean clear=alternate && Baritone.settings().allowBreak.value;
+        var seal=bot.expedition().protectedSeal();
+        var context=new CalculationContext(bot,true,true) {
+            @Override public double breakCostMultiplierAt(int x,int y,int z,net.minecraft.world.level.block.state.BlockState state) {
+                // Allow local access cuts only. Never bridge, excavate the floor or cut containers.
+                if (!clear || seal!=null && seal.equals(new BlockPos(x,y,z)) || state.hasBlockEntity() || y<Math.min(at.getY()-1,originY)
+                        || Math.abs(x-at.getX())>2 || Math.abs(z-at.getZ())>2 || y>at.getY()+2
+                        || isPossiblyProtected(x,y,z)) return COST_INF;
+                return 3;
+            }
+            private final int originY=ctx.playerFeet().getY();
+        };
+        {
             var volume = ctx.player().getBoundingBox().inflate(1, 0.5, 1).move(ctx.player().position().scale(-1));
-            for (var cursor : BlockPos.betweenClosed(at.offset(-1,-2,-1), at.offset(1,1,1))) {
+            for (var cursor : BlockPos.betweenClosed(at.offset(-1,-3,-1), at.offset(1,1,1))) {
                 BlockPos p = cursor.immutable();
-                if (p.equals(ctx.playerFeet()) || !ctx.world().hasChunkAt(p)
-                        || !volume.move(p.getX()+0.5,p.getY(),p.getZ()+0.5).intersects(target.getBoundingBox())
-                        || !ctx.world().isEmptyBlock(p) || !ctx.world().isEmptyBlock(p.above())
+                if (p.equals(ctx.playerFeet()) || missedStances.contains(p) || !ctx.world().hasChunkAt(p)) continue;
+                var reach=volume.move(p.getX()+0.5,p.getY(),p.getZ()+0.5);
+                var item=target.getBoundingBox();
+                if (!reach.intersects(item) && !(item.minY>=reach.maxY && reach.move(0,1.24,0).intersects(item)
+                        && ctx.world().isEmptyBlock(p.above(2)) && ctx.world().isEmptyBlock(p.above(3)))) continue;
+                if (!clear && (!ctx.world().isEmptyBlock(p) || !ctx.world().isEmptyBlock(p.above()))
                         || !MovementHelper.canWalkOn(ctx,p.below())
                         || MovementHelper.avoidWalkingInto(ctx.world().getBlockState(p.below()))) continue;
                 goals.add(new GoalBlock(p));
@@ -172,7 +212,7 @@ final class DropCollector {
         bot.getPathingBehavior().cancelSegmentIfSafe();
         return new PathingCommandContext(goals.isEmpty() ? new GoalBlock(at)
                 : new GoalComposite(goals.toArray(GoalBlock[]::new)), PathingCommandType.SET_GOAL_AND_PATH,
-                new CalculationContext(bot, true, true));
+                context);
     }
 
     PathingCommand collect(boolean failed) {
@@ -182,6 +222,8 @@ final class DropCollector {
             target = drops.values().stream().min(Comparator.comparingDouble(ctx.player()::distanceToSqr)).orElse(null);
             if (target == null) return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
             alternate = false;
+            jumps=nextJump=0;
+            missedStances.clear();
             bestDistance = Double.POSITIVE_INFINITY;
             idle = 0;
         }
@@ -191,14 +233,23 @@ final class DropCollector {
             idle = 0;
         }
         boolean touching = ctx.player().getBoundingBox().inflate(1,0.5,1).intersects(target.getBoundingBox());
+        // The transition out of path execution may consume the first jump input.
+        // Retry based on ground contact instead of waiting through an imaginary flight.
+        if (nextJump>clock && nextJump-clock<=13 && ctx.player().onGround()) nextJump=clock;
+        if (!touching && (jumpForDrop() || clock<nextJump))
+            return new PathingCommand(null,PathingCommandType.REQUEST_PAUSE);
         boolean sameRoute = route != null && target.blockPosition().equals(destination);
         boolean missed = sameRoute && !touching && route.goal.isInGoal(ctx.playerFeet());
-        if (++idle > 100 || (sameRoute && failed && !touching) || (missed && !alternate)) {
+        if (missed) {
+            route=null;
+            if (missedStances.size()<5 && missedStances.add(ctx.playerFeet().immutable())) return approach(target.blockPosition());
+        }
+        if (++idle > 100 || (sameRoute && failed && !touching) || missed) {
             route = null;
             if (alternate || touching) {
                 bot.getPathingBehavior().logDirect((touching ? "Нет подтверждения подбора " : "Нет пути к предмету ")
                         + target.getItem() + " в " + target.blockPosition().toShortString());
-                deferred.put(target.getUUID(), clock + 200);
+                deferred.put(target.getUUID(), clock + 40);
                 drops.remove(target.getUUID());
                 target = null;
                 collecting = busy();

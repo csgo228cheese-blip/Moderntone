@@ -25,6 +25,8 @@ import baritone.api.utils.*;
 import baritone.api.utils.input.Input;
 import baritone.pathing.movement.CalculationContext;
 import baritone.pathing.movement.MovementHelper;
+import baritone.pathing.path.LocalSteering;
+import baritone.pathing.path.MotionForecast;
 import baritone.utils.PathingCommandContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -236,6 +238,11 @@ final class TreePlan {
         return solid;
     }
 
+    // Bound the angular spread of adjacent faces when the eyes are almost above the seam.
+    static double seamInset(double distance) {
+        return Math.clamp(distance*0.09,0.009,0.034);
+    }
+
     private PathingCommand descend(MiningSession session, BlockOptionalMetaLookup filter, List<BlockPos> excluded, boolean safe) {
         var player = ctx.player();
         if (!safe || !player.onGround()) return pause();
@@ -250,19 +257,26 @@ final class TreePlan {
         var velocity = player.getDeltaMovement();
         double cx = base.getX() + 1, cz = base.getZ() + 1;
         double margin = player.getBbWidth() / 2 - 0.055;
-        if (Math.abs(pos.x - cx) > margin || Math.abs(pos.z - cz) > margin) {
-            if (session.target() != null || floor != top - 1) return abort("Игрок сместился с опоры.");
-            // One short approach. Account for the distance still travelled after releasing W.
-            double dx = anchorX - pos.x - velocity.x / (1 - 0.546);
-            double dz = anchorZ - pos.z - velocity.z / (1 - 0.546);
-            if (Math.hypot(dx, dz) > 0.105) {
-                var goal = new Rotation((float) Math.toDegrees(Math.atan2(-dx, dz)), 54);
-                bot.getLookBehavior().updateTarget(goal, false);
-                bot.getInputOverrideHandler().setInputForceState(Input.MOVE_FORWARD, true);
+        double distance=Math.hypot(pos.x-cx,pos.z-cz);
+        if (Math.abs(pos.x-cx)>margin || Math.abs(pos.z-cz)>margin || distance<0.10) {
+            if (session.target()!=null || floor!=top-1) return abort("Игрок сместился с опоры.");
+            // Account for coast before committing to a stance. A tiny eccentricity gives
+            // a stable azimuth while the bounding box still overlaps all four quadrants.
+            var delta=new Vec3(anchorX-pos.x,0,anchorZ-pos.z);
+            if (distance<0.10 && velocity.horizontalDistance()<0.006) delta=delta.normalize().scale(0.22);
+            var ground=MotionForecast.surface(ctx,ctx.playerFeet());
+            var step=LocalSteering.choose(delta,velocity,player.getYRot(),ground,
+                    d->Math.abs(pos.x+d.x-cx)<0.84 && Math.abs(pos.z+d.z-cz)<0.84);
+            if ((step==null || step.ticks()==0) && velocity.horizontalDistance()<0.006 && distance>=0.10) {
+                // A full tap may overshoot the preferred anchor. Approach the middle instead.
+                step=LocalSteering.choose(new Vec3(cx-pos.x,0,cz-pos.z),velocity,player.getYRot(),ground,
+                        d->Math.abs(pos.x+d.x-cx)<0.84 && Math.abs(pos.z+d.z-cz)<0.84);
             }
+            if (step!=null && step.ticks()>0) step.apply(bot,false);
             return pause();
         }
         if (velocity.horizontalDistance() > 0.006) return pause();
+        double inset=seamInset(distance);
         BlockPos best = null;
         Rotation aim = null;
         double least = Double.POSITIVE_INFINITY;
@@ -270,7 +284,7 @@ final class TreePlan {
             var p = at(base, i, floor - base.getY());
             if (!ctx.world().getBlockState(p).is(wood)) continue;
             if (session.target() != null && !p.equals(session.target())) continue;
-            Vec3 point = new Vec3(cx + (2 * X[i] - 1) * 0.046, floor + 1, cz + (2 * Z[i] - 1) * 0.046);
+            Vec3 point = new Vec3(cx + (2 * X[i] - 1) * inset, floor + 1, cz + (2 * Z[i] - 1) * inset);
             var face = RotationUtils.reachableOffset(ctx, p, point, ctx.playerController().getBlockReachDistance(), false);
             if (face.isEmpty()) continue;
             double turn = Math.abs(Rotation.normalizeYaw(face.get().getYaw() - player.getYRot()));
