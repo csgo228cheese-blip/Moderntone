@@ -27,6 +27,31 @@ public class SmoothTurnTest {
     private final SmoothTurn turn = new SmoothTurn(new ForkableRandom(47));
 
     @Test
+    public void independentSweepsHaveEarlyPeakAndSoftLanding() {
+        var traces = new java.util.HashSet<Rotation>();
+        var target = new Rotation(95, 4);
+        for (int seed=0;seed<128;seed++) {
+            var sweep = new SmoothTurn(new ForkableRandom(seed));
+            var current = new Rotation(0,0);
+            int peak = 0;
+            float max = 0;
+            for (int t=1;t<=24;t++) {
+                var next = sweep.step(current,target,7,28,true);
+                float velocity = next.getYaw()-current.getYaw();
+                assertTrue(velocity>=0 && velocity<=28.001);
+                if (velocity>max) { peak=t; max=velocity; }
+                if (t==4) traces.add(next);
+                if (t>=12) assertTrue(velocity<4);
+                current=next;
+            }
+            assertTrue(peak<=6);
+            assertEquals(95,current.getYaw(),0.001);
+            assertEquals(4,current.getPitch(),0.001);
+        }
+        assertTrue(traces.size()>120);
+    }
+
+    @Test
     public void crossesSeamInBothDirections() {
         for (int sign : new int[]{-1, 1}) {
             Rotation current = new Rotation(sign * 179, 0);
@@ -147,7 +172,7 @@ public class SmoothTurnTest {
             Rotation next = gaze.aim(0, 0, 0, 4, 1);
             if (i < 10) assertTrue(start.isReallyCloseTo(next));
             changed |= !start.isReallyCloseTo(next);
-            assertTrue(Math.abs(next.getYaw()) <= 1.21 && Math.abs(next.getPitch() - 7) <= 1.41);
+            assertTrue(Math.abs(next.getYaw()) <= 1.21 && Math.abs(next.getPitch() - 2) <= 1.41);
         }
         assertTrue(changed);
     }
@@ -157,9 +182,10 @@ public class SmoothTurnTest {
         TravelGaze gaze = new TravelGaze(new ForkableRandom(7));
         assertEquals(-5, gaze.aim(0, 3, 0, 3, 0).getYaw(), 0);
         assertEquals(0, gaze.aim(0, 0, 0, -4, 0).getYaw(), 0);
-        assertTrue(gaze.aim(0, 0, 1, 4, 0).getPitch() < 7);
-        assertTrue(gaze.aim(0, 0, -1, 4, 0).getPitch() > 7);
-        assertEquals(7, gaze.aim(0, 0, 0, 0, Double.NaN).getPitch(), 0);
+        assertTrue(gaze.aim(0, 0, 1, 4, 0).getPitch() < 2);
+        assertTrue(gaze.aim(0, 0, -1, 4, 0).getPitch() > 2);
+        assertEquals(2, gaze.aim(0, 0, 0, 0, Double.NaN).getPitch(), 0);
+        for (int run=30;run>0;run--) assertEquals(2,gaze.aim(0,0,0,run,0).getPitch(),0);
     }
 
     @Test

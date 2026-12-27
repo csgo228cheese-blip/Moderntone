@@ -24,7 +24,25 @@ final class PushSimulation {
     record Move(Vec3 heading, boolean sprint, boolean advance, double cost) {}
     private static final double DRAG = 0.546;
     private static final double[] ANGLES = {0, 0.16, -0.16, 0.38, -0.38, 0.76, -0.76};
-    private double impulse = 0.055;
+    private double impulse = 0.05;
+
+    static double contactScale(double dx,double dz,double radius,double strength) {
+        double separation=Math.max(Math.abs(dx),Math.abs(dz));
+        if (separation>=radius || separation<0.01) return 0;
+        double root=Math.sqrt(separation);
+        return strength*Math.min(1,1/root)/root;
+    }
+
+    // At low speed server interpolation can hide several ticks of contact. Brake on overlap,
+    // then measure the response before committing another impulse.
+    enum Thrust { APPROACH, RELEASE, COAST }
+    static Thrust terminal(Vec3 gap,Vec3 velocity,double radius) {
+        double separation=Math.max(Math.abs(gap.x),Math.abs(gap.z));
+        if (separation<radius) return Thrust.RELEASE;
+        double speed=Math.max(0,velocity.dot(gap.normalize()));
+        if (speed>0.075 && separation-radius<speed*1.5) return Thrust.COAST;
+        return speed<0.055 || separation>radius+0.32 ? Thrust.APPROACH : Thrust.COAST;
+    }
 
     void observe(double along, double prior) {
         double response = along - prior * DRAG;
@@ -66,8 +84,8 @@ final class PushSimulation {
             x += vx;
             z += vz;
             double dx = tx - x, dz = tz - z, gap = Math.hypot(dx, dz);
-            if (gap < radius && gap > 0.01) {
-                double kick = impulse / gap;
+            double kick=contactScale(dx,dz,radius,impulse);
+            if (kick>0) {
                 ux += dx * kick;
                 uz += dz * kick;
                 vx -= dx * kick;

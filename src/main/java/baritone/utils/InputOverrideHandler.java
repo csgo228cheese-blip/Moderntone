@@ -47,6 +47,10 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
     private final BlockBreakHelper blockBreakHelper;
     private final BlockPlaceHelper blockPlaceHelper;
     private BlockPos miningTarget;
+    private int offhandTick = Integer.MIN_VALUE;
+
+    public void preferOffhand() { offhandTick=ctx.player().tickCount; }
+    public void preferMainHand() { offhandTick=Integer.MIN_VALUE; }
 
     public void holdMining(BlockPos target) {
         miningTarget = target;
@@ -101,7 +105,8 @@ public final class InputOverrideHandler extends Behavior implements IInputOverri
             setInputForceState(Input.CLICK_RIGHT, false);
         }
         blockBreakHelper.tick(isInputForcedDown(Input.CLICK_LEFT), miningTarget);
-        blockPlaceHelper.tick(isInputForcedDown(Input.CLICK_RIGHT));
+        blockPlaceHelper.tick(isInputForcedDown(Input.CLICK_RIGHT),offhandTick==ctx.player().tickCount);
+        preferMainHand();
 
         if (inControl()) {
             if (ctx.player().input.getClass() != PlayerMovementInput.class) {

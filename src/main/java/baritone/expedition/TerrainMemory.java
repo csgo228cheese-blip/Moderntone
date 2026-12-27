@@ -74,6 +74,11 @@ public final class TerrainMemory {
         dirty = true;
     }
 
+    boolean dangerous(BlockPos pos) {
+        for (long packed:danger.keySet()) if (pos.distSqr(BlockPos.of(packed))<=4) return true;
+        return false;
+    }
+
     public void danger(long pos, long now) {
         put(danger, pos, now, 128);
         dirty = true;

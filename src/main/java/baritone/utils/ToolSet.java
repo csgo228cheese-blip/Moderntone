@@ -146,39 +146,62 @@ public class ToolSet {
             return player.getInventory().getSelectedSlot();
         }
 
-        int best = 0;
-        double highestSpeed = Double.NEGATIVE_INFINITY;
-        int lowestCost = Integer.MIN_VALUE;
-        boolean bestSilkTouch = false;
-        BlockState blockState = b.defaultBlockState();
-        for (int i = 0; i < 9; i++) {
-            ItemStack itemStack = player.getInventory().getItem(i);
-            if (!Baritone.settings().useSwordToMine.value && itemStack.getItem().components().has(DataComponents.WEAPON)) {
-                continue;
-            }
+        return choose(b,preferSilkTouch,9);
+    }
 
-            if (Baritone.settings().itemSaver.value && (itemStack.getDamageValue() + Baritone.settings().itemSaverThreshold.value) >= itemStack.getMaxDamage() && itemStack.getMaxDamage() > 1) {
-                continue;
+    private static final java.util.Map<Block,Boolean> BONUS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static boolean benefits(Block b) {
+        return BONUS.computeIfAbsent(b, block -> {
+            var id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block);
+            String path = "/data/" + id.getNamespace() + "/loot_table/blocks/" + id.getPath() + ".json";
+            try (var input = ToolSet.class.getResourceAsStream(path)) {
+                if (input == null) return false;
+                return new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).contains("\"minecraft:fortune\"");
+            } catch (java.io.IOException ignored) { return false; }
+        });
+    }
+
+    public static boolean protectedTool(ItemStack stack) {
+        if (!stack.isDamageableItem()) return false;
+        int reserve = Baritone.settings().itemSaver.value ? Math.max(1,Baritone.settings().itemSaverThreshold.value)
+                : Baritone.settings().allowToolBreak.value ? 0 : 1;
+        return stack.getMaxDamage() - stack.getDamageValue() <= reserve;
+    }
+
+    static double rank(double speed, int fortune, boolean silk, boolean preferSilk, boolean valuable,
+                       int left, boolean correct) {
+        double quality = correct ? 1e6 : 0;
+        if (correct && preferSilk && silk) quality += 1e5;
+        else if (correct && valuable && !silk) quality += Math.min(10,fortune)*8000;
+        else if (fortune > 0 && !valuable && left < 64) quality -= 2000;
+        return quality + Math.min(1000,speed) + Math.min(left,1000)*1e-8;
+    }
+
+    public int choose(Block block, boolean preferSilk, int slots) {
+        BlockState state = block.defaultBlockState();
+        int best = -1;
+        double high = Double.NEGATIVE_INFINITY;
+        boolean preserve = Baritone.settings().preserveFortune.value;
+        for (int i=0;i<slots;i++) {
+            var stack = player.getInventory().getItem(i);
+            if (protectedTool(stack) || !Baritone.settings().useSwordToMine.value && stack.is(ItemTags.SWORDS)) continue;
+            if (i>=9 && !stack.isDamageableItem()) continue;
+            int fortune = 0;
+            var enchantments = stack.getEnchantments();
+            if (preserve) for (var enchant : enchantments.keySet()) {
+                if (enchant.is(Enchantments.FORTUNE)) fortune = enchantments.getLevel(enchant);
             }
-            double speed = calculateSpeedVsBlock(itemStack, blockState);
-            boolean silkTouch = hasSilkTouch(itemStack);
-            if (speed > highestSpeed) {
-                highestSpeed = speed;
-                best = i;
-                lowestCost = getMaterialCost(itemStack);
-                bestSilkTouch = silkTouch;
-            } else if (speed == highestSpeed) {
-                int cost = getMaterialCost(itemStack);
-                if ((cost < lowestCost && (silkTouch || !bestSilkTouch)) ||
-                        (preferSilkTouch && !bestSilkTouch && silkTouch)) {
-                    highestSpeed = speed;
-                    best = i;
-                    lowestCost = cost;
-                    bestSilkTouch = silkTouch;
-                }
+            boolean valuable = fortune>0 && benefits(block) && !Baritone.settings().mineTrash.value.contains(block.asItem());
+            boolean correct = state.requiresCorrectToolForDrops() ? stack.isCorrectToolForDrops(state) : stack.getDestroySpeed(state)>1;
+            double score = rank(calculateSpeedVsBlock(stack,state),fortune,hasSilkTouch(stack),preferSilk,valuable,
+                    stack.getMaxDamage()-stack.getDamageValue(),correct);
+            if (score>high || score==high && best>=0 && getMaterialCost(stack)<getMaterialCost(player.getInventory().getItem(best))) {
+                high=score;
+                best=i;
             }
         }
-        return best;
+        return best<0 ? player.getInventory().getSelectedSlot() : best;
     }
 
     /**

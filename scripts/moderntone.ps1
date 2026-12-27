@@ -25,10 +25,11 @@ try {
     if ($LASTEXITCODE) { throw "Gradle failed ($LASTEXITCODE)" }
     if ($CheckLaunch) {
         if ($Tasks -notcontains $package) { throw "Launch checks require $package" }
-        $version = if ($modern) { "1.2.1-mc$Minecraft" } else { '1.21.11-SNAPSHOT' }
+        $version = if ($modern) { "1.3.0-mc$Minecraft" } else { '1.21.11-SNAPSHOT' }
         $jar = (Get-Item "scripts/$build/build/libs/moderntone-fabric-$version.jar").FullName
         $hash = (Get-FileHash -LiteralPath $jar).Hash
         & "$PSScriptRoot/smoke-polymc.ps1" -Instance $Instance -Jar $jar -Minimal -Walk
+        & "$PSScriptRoot/smoke-polymc.ps1" -Instance $Instance -Jar $jar -Minimal -ExtendedOnly
         & "$PSScriptRoot/smoke-polymc.ps1" -Instance $Instance -Jar $jar
         if ((Get-FileHash -LiteralPath $jar).Hash -ne $hash) { throw 'JAR changed during launch checks' }
         New-Item -ItemType Directory -Force dist | Out-Null

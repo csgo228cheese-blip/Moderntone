@@ -103,17 +103,20 @@ public final class PathRenderer implements IRenderer {
 
         // Render the current path, if there is one
         if (current != null && current.getPath() != null) {
-            int end = current.directEnd();
+            var route = current.plannedGroundRoute();
             var positions = current.getPath().positions();
             int renderBegin = Math.max(current.getPosition() - 3, 0);
-            if (end >= 0) {
+            if (!route.isEmpty()) {
                 var from = ctx.player().getPosition(partialTicks);
-                var to = positions.get(end);
                 var lines = IRenderer.startLines(settings.colorCurrentPath.value);
-                emitPathLine(lines, event.getModelViewStack(), from.x - 0.5, from.y, from.z - 0.5,
-                        to.x, to.y, to.z, 0.5);
+                for (var to : route) {
+                    emitPathLine(lines, event.getModelViewStack(), from.x - 0.5, from.y, from.z - 0.5,
+                            to.x - 0.5, to.y, to.z - 0.5, 0.5);
+                    from = to;
+                }
                 IRenderer.endLines(lines, settings.renderPathIgnoreDepth.value);
-                renderBegin = end;
+                renderBegin = current.plannedThrough();
+                if (settings.fadePath.value && renderBegin-current.getPosition()>=20) renderBegin=positions.size();
             }
             if (renderBegin + 1 < positions.size()) {
                 drawPath(event.getModelViewStack(), positions, renderBegin, settings.colorCurrentPath.value, settings.fadePath.value, 10, 20);

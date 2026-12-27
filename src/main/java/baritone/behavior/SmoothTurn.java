@@ -27,7 +27,7 @@ final class SmoothTurn {
     private final Axis pitch = new Axis();
     private Rotation destination;
     private int age, duration;
-    private double skew, pitchLag, arc, residual;
+    private double skew, pitchLag, arc, residual, cadence, phase;
     private boolean precise;
 
     SmoothTurn(ForkableRandom random) {
@@ -84,7 +84,10 @@ final class SmoothTurn {
         double tempo = (0.84 + 0.32 * random.nextDouble()) * Math.clamp(ticks, 2, 20) / 5.0;
         double time = tempo * (1.5 + 1.15 * Math.log1p(distance));
         duration = distance < 0.15 ? 1 : (int) Math.ceil(Math.max(time, 1.85 * Math.max(Math.abs(dy), Math.abs(dp)) / cap));
-        skew = 0.06 + 0.24 * random.nextDouble();
+        // Front-load the major movement. Vary timing locally, preserving both endpoints.
+        skew = 0.37 + 0.28 * random.nextDouble();
+        cadence = 0.008 + random.nextDouble() * 0.026;
+        phase = 2 * Math.PI * random.nextDouble();
         pitchLag = (random.nextDouble() - 0.30) * 0.44;
         arc = Math.abs(dy) > 24 && Math.abs(dp) < 0.25 * Math.abs(dy)
                 ? Math.min(4.5, Math.abs(dy) * 0.04) * (2 * random.nextDouble() - 1) : 0;
@@ -97,8 +100,10 @@ final class SmoothTurn {
         return error * (b - a) * scale / (1 - a * scale);
     }
 
-    private static double progress(double t, double skew) {
-        double u = t + skew * t * (1 - t);
+    private double progress(double t, double skew) {
+        // A short hesitation is a local slowdown, never a frozen tick.
+        double pace = skew + cadence * Math.sin(phase + 3 * Math.PI * t);
+        double u = Math.clamp(t + pace * t * (1 - t),0,1);
         return u * u * u * (10 + u * (-15 + 6 * u));
     }
 

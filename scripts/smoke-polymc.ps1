@@ -1,11 +1,14 @@
 param(
-    [Parameter(Mandatory)][string]$Jar,
+    [Parameter(Mandatory,ParameterSetName='Mod')][string]$Jar,
+    [Parameter(Mandatory,ParameterSetName='Baseline')][switch]$Baseline,
     [string]$PolyMC = "$env:APPDATA\PolyMC",
     [string]$Instance = '1.21.11',
     [string]$Jdk = $env:JAVA_HOME,
     [switch]$Minimal,
     [switch]$Walk,
     [switch]$RoutesOnly,
+    [switch]$ExtendedOnly,
+    [ValidateSet(26,32,36,37,40,45,46,47)][int]$StartPhase = 26,
     [switch]$ReuseClient,
     [switch]$GuardOnly,
     [switch]$TerrainOnly,
@@ -13,7 +16,11 @@ param(
     [switch]$WaterOnly
 )
 $ErrorActionPreference = 'Stop'
-if ($RoutesOnly) { $Walk = $true }
+if ($RoutesOnly -or $ExtendedOnly) { $Walk = $true }
+if ($Baseline) {
+    if ($Walk -or $SpeedMine -or $TerrainOnly -or $GuardOnly -or $WaterOnly) { throw 'Baseline only checks the unmodified Fabric title screen.' }
+    $Minimal = $true
+}
 $profilePath = Join-Path $PolyMC "instances/$Instance"
 $components = (Get-Content -LiteralPath "$profilePath/mmc-pack.json" -Raw | ConvertFrom-Json).components
 $mc = ($components | Where-Object uid -EQ 'net.minecraft').version
@@ -47,7 +54,7 @@ if (!$Minimal) {
         Where-Object { $_.Name -notmatch '^(moderntone|baritone)-' } |
         Copy-Item -Destination $mods.FullName
 }
-$testedJar = (Copy-Item -LiteralPath $Jar -Destination $mods.FullName -PassThru).FullName
+if (!$Baseline) { $testedJar = (Copy-Item -LiteralPath $Jar -Destination $mods.FullName -PassThru).FullName }
 $classpath = @($classes.FullName)
 function Resolve-PolyMCLibrary([string]$Name) {
     $parts = $Name.Split(':')
@@ -89,8 +96,10 @@ $assets = $PolyMC.Replace('\','/') + '/assets'
 $launch = @(
     '-Xmx4G -Duser.language=en'
     if ($modern) { '-Dmoderntone.modern=true --enable-native-access=ALL-UNNAMED' }
+    if ($Baseline) { '-Dmoderntone.baseline=true' }
     if ($Walk) { '-Dmoderntone.walk=true' }
     if ($RoutesOnly) { '-Dmoderntone.routesOnly=true' }
+    if ($ExtendedOnly) { "-Dmoderntone.extendedOnly=true -Dmoderntone.startPhase=$StartPhase" }
     if ($GuardOnly) { '-Dmoderntone.guardOnly=true' }
     if ($WaterOnly) { '-Dmoderntone.waterOnly=true' }
     if ($TerrainOnly -or $WaterOnly) { '-Dmoderntone.terrainOnly=true' }
@@ -107,8 +116,9 @@ if (!$client.WaitForExit($timeout)) {
     $client.Kill()
     throw "Client test timeout. See $run/out.txt"
 }
-$expected = if ($RoutesOnly) { 'SMOKE PASS routes' } elseif ($Walk) { 'SMOKE PASS terrain' } else { 'SMOKE PASS title screen' }
+$expected = if ($Baseline) { 'SMOKE PASS baseline' } elseif ($ExtendedOnly) { 'SMOKE PASS extended' } elseif ($RoutesOnly) { 'SMOKE PASS routes' } elseif ($Walk) { 'SMOKE PASS terrain' } else { 'SMOKE PASS title screen' }
 if ($client.ExitCode -ne 0 -or !(Select-String -Quiet -LiteralPath "$run/out.txt" -SimpleMatch $expected) -or (Test-Path "$run/crash-reports/*.txt")) {
     throw "Client did not pass startup check. Exit $($client.ExitCode). See $run/out.txt and $run/err.txt"
 }
+if ($Baseline) { Write-Host 'Unmodified Fabric title screen OK.'; return }
 Write-Host "Minecraft title screen OK. Exit $($client.ExitCode). JAR SHA256 $((Get-FileHash -LiteralPath $testedJar).Hash)"

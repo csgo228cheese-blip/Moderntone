@@ -31,6 +31,7 @@ import baritone.pathing.movement.CalculationContext;
 import baritone.pathing.movement.Movement;
 import baritone.pathing.movement.MovementHelper;
 import baritone.pathing.movement.movements.*;
+import baritone.utils.pathing.StepMemory.Cause;
 import baritone.utils.BlockStateInterface;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
@@ -77,13 +78,21 @@ public class PathExecutor implements IPathExecutor, Helper {
 
     private boolean sprintNextTick;
     private IMovement detour;
-    private final DirectWalk direct = new DirectWalk();
+    private final DirectWalk direct;
     private int directEnd = -1;
 
     /** Validated destination used by movement, camera and route overlay for this tick. */
     public int directEnd() {
         return directEnd > pathPosition ? directEnd : -1;
     }
+    public List<Vec3> plannedGroundRoute() {
+        return directEnd()>=0 ? direct.preview() : List.of();
+    }
+    public Vec3 lookAhead() {
+        return directEnd() >= 0 ? direct.lookAhead() : null;
+    }
+    public int plannedThrough() { return direct.until(); }
+
     private final CollisionWatch collision = new CollisionWatch();
 
     public boolean requestDetour() {
@@ -96,6 +105,7 @@ public class PathExecutor implements IPathExecutor, Helper {
 
     public PathExecutor(PathingBehavior behavior, IPath path) {
         this.behavior = behavior;
+        this.direct = new DirectWalk(behavior.baritone.expedition());
         this.ctx = behavior.ctx;
         this.path = path;
         this.pathPosition = 0;
@@ -126,10 +136,10 @@ public class PathExecutor implements IPathExecutor, Helper {
             }
         }
         BetterBlockPos whereAmI = ctx.playerFeet();
-        int end = movement.safeToCancel() && behavior.stepMemory().size() == 0
-                ? direct.target(ctx, path, pathPosition) : -1;
+        int end = movement.safeToCancel() && !behavior.stepMemory().blocked(movement)
+                ? direct.target(ctx, path, pathPosition,behavior.stepMemory()) : -1;
         if (end >= 0) {
-            int reached = whereAmI.equals(path.positions().get(end)) ? end
+            int reached = direct.arrived(ctx,path) ? end
                     : DirectWalk.reached(path, pathPosition, end, ctx.player().position());
             if (reached > pathPosition) {
                 pathPosition = reached;
@@ -230,7 +240,7 @@ public class PathExecutor implements IPathExecutor, Helper {
             IMovement next = path.movements().get(pathPosition + 1);
             if (!behavior.baritone.bsi.worldContainsLoadedChunk(next.getDest().x, next.getDest().z)) {
                 if (++waitingForChunks >= 80 && movement.safeToCancel()) {
-                    behavior.stepMemory().remember(next, false);
+                    behavior.stepMemory().remember(next, Cause.UNLOADED);
                     cancel();
                     return true;
                 }
@@ -274,20 +284,31 @@ public class PathExecutor implements IPathExecutor, Helper {
         MovementStatus movementStatus;
         if (end >= 0) {
             directEnd = end;
-            var goal = Vec3.atBottomCenterOf(path.positions().get(end));
+            var goal = direct.destination();
             var rotation = ctx.playerRotations();
-            var direction = RotationUtils.calcRotationFromVec3d(ctx.playerHead(), goal, rotation);
-            behavior.baritone.getLookBehavior().updateTarget(direction.withPitch(rotation.getPitch()), false);
+            var action = MotionForecast.ground(ctx,goal,direct.steeringGoal(ctx),Baritone.settings().allowSprint.value
+                    && ctx.player().getFoodData().getFoodLevel()>6);
+            var direction = RotationUtils.calcRotationFromVec3d(ctx.playerHead(),ctx.playerHead().add(action.heading()),rotation);
             var input = behavior.baritone.getInputOverrideHandler();
             input.clearAllKeys();
-            input.setInputForceState(Input.MOVE_FORWARD, true);
-            input.setInputForceState(Input.SPRINT, ctx.player().position().distanceToSqr(goal) > 2.25);
+            float bearing = Math.abs(baritone.api.utils.Rotation.normalizeYaw(direction.getYaw()-rotation.getYaw()));
+            var step = direct.finalLeg() && bearing>32
+                    ? LocalSteering.near(behavior.baritone,ctx,goal) : null;
+            if (step!=null && (step.ticks()>0 || action.stopDistance()>0.06)) {
+                step.apply(behavior.baritone,false);
+            } else {
+                behavior.baritone.getLookBehavior().updateTarget(direction.withPitch(rotation.getPitch()), false);
+                input.setInputForceState(Input.MOVE_FORWARD, action.forward());
+                input.setInputForceState(Input.SPRINT, action.sprint());
+                input.setInputForceState(Input.JUMP, direct.jump(ctx,action.sprint() && action.forward()
+                        && behavior.baritone.getLookBehavior().walkHeadingError()<7));
+            }
             movementStatus = RUNNING;
         } else {
             movementStatus = movement.update();
         }
         if (movementStatus == UNREACHABLE || movementStatus == FAILED) {
-            behavior.stepMemory().remember(movement, false);
+            behavior.stepMemory().remember(movement, Cause.BLOCKED);
             logDebug("Movement returns status " + movementStatus);
             cancel();
             return true;
@@ -305,7 +326,7 @@ public class PathExecutor implements IPathExecutor, Helper {
         } else {
             if (stuckWalking(movement, movementStatus)) {
                 logDebug("No progress against a wall. Looking for a detour.");
-                behavior.stepMemory().remember(movement, false);
+                behavior.stepMemory().remember(movement, Cause.COLLISION);
                 cancel();
                 return true;
             }
@@ -313,7 +334,6 @@ public class PathExecutor implements IPathExecutor, Helper {
                 var input = behavior.baritone.getInputOverrideHandler();
                 sprintNextTick = input.isInputForcedDown(Input.SPRINT) && Baritone.settings().allowSprint.value
                         && ctx.player().getFoodData().getFoodLevel() > 6;
-                input.setInputForceState(Input.SPRINT, false);
             } else sprintNextTick = shouldSprintNextTick();
             // Face an ordinary walk before applying thrust. Leave placement, water,
             // jumps and backward movement in control of their own input sequences.
@@ -326,6 +346,7 @@ public class PathExecutor implements IPathExecutor, Helper {
                 if (error > 24) keys.setInputForceState(Input.MOVE_FORWARD, false);
                 if (error > 18) sprintNextTick = false;
             }
+            keys.setInputForceState(Input.SPRINT, sprintNextTick);
             if (!sprintNextTick) {
                 ctx.player().setSprinting(false); // letting go of control doesn't make you stop sprinting actually
             }
@@ -335,7 +356,7 @@ public class PathExecutor implements IPathExecutor, Helper {
                 // as you break the blocks required, the remaining cost goes down, to the point where
                 // ticksOnCurrent is greater than recalculateCost + 100
                 // this is why we cache cost at the beginning, and don't recalculate for this comparison every tick
-                behavior.stepMemory().remember(movement, false);
+                behavior.stepMemory().remember(movement, Cause.TIMEOUT);
                 logDebug("This movement has taken too long (" + ticksOnCurrent + " ticks, expected " + currentMovementOriginalCostEstimate + "). Cancelling.");
                 cancel();
                 return true;

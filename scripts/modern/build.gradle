@@ -3,7 +3,7 @@ plugins {
 }
 def mc = providers.gradleProperty('mc').getOrElse('26.3')
 if (!(mc in ['26.2','26.3'])) throw new GradleException("Unsupported game version ${mc}")
-version = "1.2.1-mc${mc}"
+version = "1.3.0-mc${mc}"
 repositories {
     mavenCentral()
     maven { url='https://babbaj.github.io/maven/'; content { includeGroup 'dev.babbaj' } }
@@ -33,6 +33,15 @@ def prepareSources = tasks.register('prepareSources') {
             from sourceRoot
             into new File(base, 'src')
         }
+        // Keep small API name changes in a single compatibility adapter.
+        def adapter = new File(base,'src/main/java/baritone/utils/GameAccess.java')
+        def code = adapter.getText('UTF-8').replace('ClickType','ContainerInput')
+                .replace('minecraft().screen','minecraft().gui.screen()')
+                .replace('values.stream()', 'values.nonEmptyItemCopyStream()')
+        if (mc == '26.3') code = code.replace('entity.swinging;', 'entity.isSwinging();')
+                .replace('entity.swing(InteractionHand.MAIN_HAND);',
+                         'entity.swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, false);')
+        adapter.setText(code,'UTF-8')
         patches.each { patch ->
             providers.exec {
                 workingDir repo

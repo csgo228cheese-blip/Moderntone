@@ -1248,7 +1248,7 @@ index da4716d9..ad46d6dd 100644
 -        if (!Baritone.settings().autoEat.value || ctx.minecraft().screen != null || p.containerMenu != p.inventoryMenu
 +        if (!Baritone.settings().autoEat.value || ctx.minecraft().gui.screen() != null || p.containerMenu != p.inventoryMenu
                  || !needFood(p.getHealth(), p.getMaxHealth(), p.getFoodData().getFoodLevel())
-                 || p.isUsingItem() && !using || using && !safeFood(p.getMainHandItem())) {
+                 || p.isUsingItem() && !using || using && !safeFood(p.getItemInHand(foodHand))) {
              release();
 @@ -176,7 +176,7 @@ final class Survival {
  
@@ -1256,7 +1256,7 @@ index da4716d9..ad46d6dd 100644
          var p = ctx.player();
 -        if (!Baritone.settings().autoShield.value || ctx.minecraft().screen != null || p.containerMenu != p.inventoryMenu
 +        if (!Baritone.settings().autoShield.value || ctx.minecraft().gui.screen() != null || p.containerMenu != p.inventoryMenu
-                 || !p.onGround() || p.isUsingItem() && !defending || tick < resumeAt) return false;
+                 || !p.onGround() || p.isUsingItem() && !defending || tick < resumeAt && arrow==null && blast<p.getHealth()) return false;
          boolean off = p.getOffhandItem().is(Items.SHIELD);
          if (!off && p.getInventory().getNonEquipmentItems().stream().noneMatch(s -> s.is(Items.SHIELD))) return false;
 @@ -214,7 +214,7 @@ final class Survival {
@@ -1294,9 +1294,10 @@ index 79b26008..ebaee5e4 100644
  import net.minecraft.world.entity.monster.Enemy;
  import net.minecraft.world.entity.monster.RangedAttackMob;
  import net.minecraft.world.entity.monster.spider.Spider;
-@@ -79,14 +79,14 @@ final class Threats {
+@@ -79,15 +79,15 @@ final class Threats {
          boolean vulnerable = exposed(player.getHealth(), player.getArmorValue(), player.getFoodData().getFoodLevel());
          ctx.entitiesStream().filter(e -> e instanceof Mob && e.isAlive() && e.distanceToSqr(player) <= 24 * 24)
+                 .filter(Threats::canHarm)
                  .map(e -> (Mob) e).filter(m -> m instanceof Enemy || m.getTarget() == player)
 -                .filter(m -> !(m instanceof EnderMan ender) || ender.isCreepy())
 +                .filter(m -> !(m instanceof Enderman ender) || ender.isCreepy())
@@ -2606,7 +2607,7 @@ index 2c00dd48..7ee911cd 100644
          }
      }
  
-@@ -322,20 +400,37 @@ public class ElytraProcess extends BaritoneProcessHelper implements IBaritonePro
+@@ -322,21 +400,38 @@ public class ElytraProcess extends BaritoneProcessHelper implements IBaritonePro
          return this.behavior != null ? this.behavior.destination : null;
      }
  
@@ -2617,6 +2618,7 @@ index 2c00dd48..7ee911cd 100644
 +
      @Override
      public void pathTo(BlockPos destination) {
+         if (!isLoaded()) throw new UnsupportedOperationException("Native elytra pathfinding is unavailable.");
 +        if (!isSupportedPos(destination)) {
 +            throw new IllegalArgumentException("The goal must be within bounds to use elytra flight.");
 +        }
@@ -4265,7 +4267,7 @@ index 3727137c..da5ca794 100644
  
 @@ -55,7 +56,7 @@ public class BlockPlaceHelper {
          rightClickTimer = Baritone.settings().rightClickSpeed.value - BASE_PLACE_DELAY;
-         for (InteractionHand hand : InteractionHand.values()) {
+         for (InteractionHand hand : order(offhand)) {
              if (ctx.playerController().processRightClickBlock(ctx.player(), ctx.world(), hand, live).consumesAction()) {
 -                ctx.player().swing(hand);
 +                ctx.player().swing(hand, SwingAnimation.DEFAULT, false);
@@ -4674,19 +4676,6 @@ index 4883df69..3cc75fb7 100644
 +        IRenderer.emitTexturedVertex(bufferBuilder, pose, x2, maxY, z2, color, u0, v0, nx, 0.0F, nz);
 +    }
  }
-diff --git a/src/main/java/baritone/utils/ToolSet.java b/src/main/java/baritone/utils/ToolSet.java
-index 80981174..eca79d90 100644
---- a/src/main/java/baritone/utils/ToolSet.java
-+++ b/src/main/java/baritone/utils/ToolSet.java
-@@ -153,7 +153,7 @@ public class ToolSet {
-         BlockState blockState = b.defaultBlockState();
-         for (int i = 0; i < 9; i++) {
-             ItemStack itemStack = player.getInventory().getItem(i);
--            if (!Baritone.settings().useSwordToMine.value && itemStack.getItem().components().has(DataComponents.WEAPON)) {
-+            if (!Baritone.settings().useSwordToMine.value && itemStack.is(ItemTags.SWORDS)) {
-                 continue;
-             }
- 
 diff --git a/src/main/java/baritone/utils/accessor/IRenderPipelines.java b/src/main/java/baritone/utils/accessor/IRenderPipelines.java
 index 8dca8292..6ef174f1 100644
 --- a/src/main/java/baritone/utils/accessor/IRenderPipelines.java

@@ -87,9 +87,9 @@ public class ElytraProcess extends BaritoneProcessHelper implements IBaritonePro
     }
 
     public static IElytraProcess create(final Baritone baritone) {
-        return NetherPathfinderContext.isSupported()
-                ? new ElytraProcess(baritone)
-                : new NullElytraProcess(baritone);
+        // Native flight planning is optional. Do not load its platform library
+        // while the client is preparing graphics, registries and the title screen.
+        return new ElytraProcess(baritone);
     }
 
     @Override
@@ -324,6 +324,7 @@ public class ElytraProcess extends BaritoneProcessHelper implements IBaritonePro
 
     @Override
     public void pathTo(BlockPos destination) {
+        if (!isLoaded()) throw new UnsupportedOperationException("Native elytra pathfinding is unavailable.");
         this.pathTo0(destination, false);
     }
 
@@ -386,7 +387,7 @@ public class ElytraProcess extends BaritoneProcessHelper implements IBaritonePro
 
     @Override
     public boolean isLoaded() {
-        return true;
+        return NetherPathfinderContext.isSupported();
     }
 
     @Override

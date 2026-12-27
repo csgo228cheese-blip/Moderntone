@@ -46,15 +46,27 @@ public final class SmokeClient {
                                 }
                             } else if (screen != null && loader.loadClass("net.minecraft.class_442").isInstance(screen) && overlay == null) {
                                 if (++ready == 12) {
+                                    if (Boolean.getBoolean("moderntone.baseline")) {
+                                        if (loader.getResource("baritone/api/BaritoneAPI.class") != null)
+                                            throw new IllegalStateException("Unexpected Baritone class in baseline");
+                                        done = true;
+                                        System.out.println("SMOKE PASS baseline");
+                                        type.getMethod("method_1592").invoke(client);
+                                        return;
+                                    }
                                     Object provider = loader.loadClass("baritone.api.BaritoneAPI").getMethod("getProvider").invoke(null);
                                     Object primary = provider.getClass().getMethod("getPrimaryBaritone").invoke(provider);
                                     Object mine = primary.getClass().getMethod("getMineProcess").invoke(primary);
                                     Object commands = primary.getClass().getMethod("getCommandManager").invoke(primary);
-                                    for (String cmd : new String[]{"mine", "queue", "depot", "memory", "guard", "routeinfo", "push"}) {
+                                    for (String cmd : new String[]{"mine", "queue", "depot", "memory", "guard", "routeinfo", "push", "farm", "lumber", "escape", "resume", "why"}) {
                                         if (commands.getClass().getMethod("getCommand", String.class).invoke(commands, cmd) == null)
                                             throw new IllegalStateException("Missing command " + cmd);
                                     }
                                     System.out.println("SMOKE PASS title screen, commands, " + mine.getClass().getName());
+                                    if (!Boolean.getBoolean("moderntone.walk")) {
+                                        Object flight = primary.getClass().getMethod("getElytraProcess").invoke(primary);
+                                        System.out.println("SMOKE optional elytra backend loaded=" + flight.getClass().getMethod("isLoaded").invoke(flight));
+                                    }
                                     if (Boolean.getBoolean("moderntone.walk")) {
                                         walk = new SmokeWalk(loader, client, screen, commands, primary);
                                     } else {

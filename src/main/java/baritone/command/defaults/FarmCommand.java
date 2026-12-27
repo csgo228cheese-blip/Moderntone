@@ -38,6 +38,7 @@ public class FarmCommand extends Command {
 
     @Override
     public void execute(String label, IArgConsumer args) throws CommandException {
+        String saved=("farm "+args.rawRest()).strip();
         args.requireMax(2);
         int range = 0;
         BetterBlockPos origin = null;
@@ -62,6 +63,7 @@ public class FarmCommand extends Command {
         }
 
         baritone.getFarmProcess().farm(range, origin);
+        ((baritone.Baritone)baritone).expedition().rememberJob(saved);
         logDirect("Farming");
     }
 

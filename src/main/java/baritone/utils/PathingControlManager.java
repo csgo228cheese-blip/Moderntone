@@ -95,6 +95,11 @@ public class PathingControlManager implements IPathingControlManager {
         PathingBehavior p = baritone.getPathingBehavior();
         command = executeProcesses();
         if (command == null) {
+            // A paused process can own movement keys without a PathExecutor.
+            // Release its last pulse on the transition to idle, not on every idle tick.
+            if (inControlLastTick != null && p.isSafeToCancel()) {
+                baritone.getInputOverrideHandler().clearAllKeys();
+            }
             p.cancelSegmentIfSafe();
             p.secretInternalSetGoal(null);
             return;

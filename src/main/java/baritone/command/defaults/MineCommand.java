@@ -40,6 +40,7 @@ public class MineCommand extends Command {
 
     @Override
     public void execute(String label, IArgConsumer args) throws CommandException {
+        String saved = "mine "+args.rawRest().strip();
         Integer prefix = args.getAsOrDefault(Integer.class, null);
         args.requireMin(1);
         List<BlockOptionalMeta> blocks = new ArrayList<>();
@@ -62,6 +63,7 @@ public class MineCommand extends Command {
         } else {
             ((Baritone) baritone).getMineProcess().mineBatch(blocks, counts);
         }
+        ((Baritone)baritone).expedition().rememberJob(saved);
     }
 
     @Override

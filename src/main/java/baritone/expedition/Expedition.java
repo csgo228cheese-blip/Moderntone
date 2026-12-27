@@ -18,6 +18,7 @@
 package baritone.expedition;
 
 import baritone.Baritone;
+import baritone.api.utils.input.Input;
 import baritone.api.pathing.goals.Goal;
 import baritone.api.pathing.goals.GoalBlock;
 import baritone.api.pathing.goals.GoalRunAway;
@@ -28,6 +29,7 @@ import baritone.utils.BaritoneProcessHelper;
 import baritone.utils.PathingCommandContext;
 import baritone.utils.pathing.Favoring;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -38,10 +40,30 @@ import static baritone.api.process.PathingCommandType.*;
 /** Temporary process above normal jobs and below the explicit pause command. */
 public final class Expedition extends BaritoneProcessHelper {
     private final Depot depot;
+    private final Backpack backpack;
     private final TaskQueue queue;
     private final Threats threats = new Threats();
     private final Survival survivalActions;
     private TerrainMemory memory;
+    private JobJournal journal;
+    private String lastDecision="Ожидание";
+
+    public void rememberJob(String job) {
+        if (journal==null) return;
+        try { journal.set(job); }
+        catch (IOException e) { logDirect("Ошибка сохранения задачи: "+e.getMessage()); }
+    }
+
+    public void finished(String... kinds) {
+        if (journal!=null) for (String kind:kinds) if (journal.running(kind)) rememberJob(null);
+    }
+
+    public boolean restore() {
+        if (journal==null || journal.pending()==null) return false;
+        if (baritone.getPathingControlManager().hasOrdinaryTask()) throw new IllegalArgumentException("Сначала остановите текущую задачу.");
+        return baritone.getCommandManager().execute(journal.pending());
+    }
+
     private Object world;
     private int tick;
     private int scanAt;
@@ -50,6 +72,9 @@ public final class Expedition extends BaritoneProcessHelper {
     private int retryAt;
     private boolean retreating;
     private int shelteredUntil;
+    private Goal taskGoal;
+    private BlockPos bypass;
+    private int bypassUntil;
     private Goal ownGoal;
     private PathingCommandContext travelCommand;
     private String status = "Ожидание";
@@ -60,6 +85,7 @@ public final class Expedition extends BaritoneProcessHelper {
         super(baritone);
         survivalActions = new Survival(baritone);
         depot = new Depot(baritone);
+        backpack=new Backpack(baritone);
         queue = new TaskQueue(baritone, depot);
     }
 
@@ -73,6 +99,7 @@ public final class Expedition extends BaritoneProcessHelper {
             Path directory = data == null || server != null && server.isRealm() ? null : data.directory;
             try {
                 memory = new TerrainMemory(directory);
+                journal = new JobJournal(directory);
             } catch (IOException e) {
                 logDirect("Не удалось открыть память мира. " + e.getMessage());
                 memory = TerrainMemory.transientMemory();
@@ -100,7 +127,9 @@ public final class Expedition extends BaritoneProcessHelper {
         save();
         stop();
         depot.reset();
+        backpack.reset();
         memory = null;
+        journal=null;
         world = null;
         tick = 0;
     }
@@ -109,13 +138,35 @@ public final class Expedition extends BaritoneProcessHelper {
         survivalActions.reset();
         queue.stop();
         depot.stop();
+        backpack.interrupt();
         threats.clear();
+        taskGoal=null; bypass=null;
         retreating = false;
         ownGoal = null;
         travelCommand = null;
         danger = null;
         dangerUntil = scanAt = replanAt = retreatAt = retryAt = shelteredUntil = 0;
         status = "Ожидание";
+    }
+
+    public static boolean foodReserve(net.minecraft.client.player.LocalPlayer player) {
+        if (player.getFoodData().getFoodLevel()<17 || player.getHealth()<16 || !Baritone.settings().autoEat.value) return false;
+        int total=0;
+        var inv=player.getInventory();
+        for (int i=-1;i<(Baritone.settings().allowInventory.value?36:9);i++) {
+            var stack=i<0 ? player.getOffhandItem() : inv.getItem(i);
+            if (Survival.safeFood(stack)) {
+                var food=stack.get(net.minecraft.core.component.DataComponents.FOOD);
+                if (food!=null) total+=food.nutrition()*stack.getCount();
+            }
+            if (total>=24) return true;
+        }
+        return false;
+    }
+
+    public boolean unsafeShortcut(BlockPos pos) {
+        return pos.equals(danger) || threats.unsafeShortcut(ctx.player().position(),pos)
+                || memory!=null && Baritone.settings().rememberTerrain.value && memory.dangerous(pos);
     }
 
     public boolean travelling() { return ownGoal != null; }
@@ -140,14 +191,14 @@ public final class Expedition extends BaritoneProcessHelper {
 
     @Override
     public boolean isActive() {
-        return ctx.player() != null && ctx.player().isAlive() && (queue.running() || depot.active() || survivalActions.eating()
+        return ctx.player() != null && ctx.player().isAlive() && (queue.running() || backpack.active() || depot.active() || survivalActions.eating()
                 || depot.failure() != null || ownGoal != null || retreating
                 || baritone.getPathingControlManager().hasOrdinaryTask());
     }
 
     private void announce(String message) {
         if (!Objects.equals(status, message)) logDirect(message);
-        status = message;
+        status = lastDecision = message;
     }
 
     private void release() {
@@ -197,9 +248,57 @@ public final class Expedition extends BaritoneProcessHelper {
             return ownGoal == null ? new PathingCommand(null, DEFER) : travelCommand;
         }
         var nearby = threats.nearby(player.position(), retreating);
-        if (!nearby.isEmpty() && survivalActions.eating()) survivalActions.release();
+        if (!retreating && ownGoal==null) {
+            taskGoal=baritone.getCustomGoalProcess().isActive() ? baritone.getCustomGoalProcess().getGoal() : path.getGoal();
+        }
+        var progress=threats.count()==0 ? Vec3.ZERO : MeleeBypass.direction(taskGoal,ctx.playerFeet());
+        var unfiltered=nearby;
+        if (survival && Baritone.settings().smartMobs.value) survivalActions.sense(nearby);
+        else survivalActions.clearSense();
+        if (!survivalActions.canEat(nearby) && survivalActions.eating()) survivalActions.release();
+        if (backpack.active() && (!nearby.isEmpty() || survivalActions.incoming())) backpack.interrupt();
+        if (backpack.active()) {
+            release();
+            announce(backpack.status());
+            backpack.tick();
+            return new PathingCommand(null,REQUEST_PAUSE);
+        }
         if (survival && !depot.inMenu() && Baritone.settings().smartMobs.value && survivalActions.defend(nearby, tick))
             return hold("Закрываюсь щитом.");
+        boolean openingGap = bypass != null && !calcFailed && tick < bypassUntil
+                && nearby.size() == 1 && MeleeBypass.escaping(nearby.getFirst(), player.position(),
+                        player.getDeltaMovement(), Vec3.atBottomCenterOf(bypass));
+        if (!openingGap && survival && !depot.inMenu() && survivalActions.combat(nearby,tick)) {
+            var command=hold("Отбиваюсь от ближайшей угрозы.");
+            if (survivalActions.safeBackstep(nearby.getFirst()))
+                baritone.getInputOverrideHandler().setInputForceState(Input.MOVE_BACK,true);
+            return command;
+        }
+        if (survivalActions.incoming() && nearby.isEmpty() && survival && !depot.inMenu()) {
+            retreating=true;
+            return travel(new GoalRunAway(4,ctx.playerFeet()),"Ухожу с траектории стрелы.");
+        }
+        if (survival && !depot.inMenu() && !survivalActions.incoming() && player.getHealth()>=12
+                && player.getFoodData().getFoodLevel()>6 && !player.isInWater()
+                && nearby.stream().noneMatch(c -> c.ranged() || c.explosive() || c.urgent())) {
+            if (bypass!=null && !calcFailed && tick<bypassUntil && !ctx.playerFeet().equals(bypass)
+                    && nearby.stream().allMatch(c -> c.distance(Vec3.atBottomCenterOf(bypass))>3.6))
+                return travel(new GoalBlock(bypass),"Обхожу угрозу сбоку.");
+            bypass=null;
+            if (nearby.isEmpty()) nearby=threats.interceptions(player.position(),progress);
+            if (!nearby.isEmpty() && nearby.stream().noneMatch(c -> MeleeBypass.threatens(c,player.position(),progress))) {
+                nearby=java.util.List.of();
+            } else if (!nearby.isEmpty() && !calcFailed) {
+                bypass=MeleeBypass.choose(ctx,nearby,progress);
+                if (bypass!=null) {
+                    survivalActions.endCover();
+                    retreating=true;
+                    bypassUntil=tick+55;
+                    shelteredUntil=0;
+                    return travel(new GoalBlock(bypass),"Обхожу угрозу сбоку.");
+                }
+            }
+        } else bypass=null;
         if (!nearby.isEmpty()) {
             if (depot.inMenu()) depot.fail("Враг рядом со складом.");
             var explosive = nearby.stream().filter(Threats.Contact::explosive)
@@ -253,15 +352,17 @@ public final class Expedition extends BaritoneProcessHelper {
         }
 
         int hunger = player.getFoodData().getFoodLevel();
-        if (survival && !depot.inMenu() && survivalActions.eat()) return hold("Ем для восстановления.");
+        if (survival && !depot.inMenu() && survivalActions.canEat(unfiltered) && survivalActions.eat()) return hold("Ем для восстановления.");
         if (survival && Baritone.settings().survivalGuard.value && player.getHealth() <= 6 && !depot.inMenu()) {
             return hold("Мало здоровья. Восстановите больше 6 HP для продолжения.");
         }
+        if (survival && !depot.active() && !survivalActions.eating()) backpack.auto(tick);
+        if (backpack.active()) return hold("Освобождаю место в шалкере.");
         if (depot.checkAuto()) return hold("Переношу запасную кирку на панель.");
         if (depot.failure() != null) return hold(depot.failure());
         if (scan && path.getCurrent() != null && Baritone.settings().anticipateHazards.value) {
             BlockPos risk = threats.hazard(ctx, path.getCurrent());
-            if (risk != null && (tick >= replanAt || !risk.equals(danger))) {
+            if (risk != null && (tick>=replanAt || danger==null || danger.distSqr(risk)>9)) {
                 danger = risk;
                 dangerUntil = tick + 60;
                 replanAt = tick + 24;
@@ -300,8 +401,35 @@ public final class Expedition extends BaritoneProcessHelper {
     public String command(String label, String[] args) {
         if (memory == null) throw new IllegalArgumentException("Сначала войдите в мир.");
         return switch (label) {
+            case "why" -> {
+                if (args.length!=0) throw new IllegalArgumentException("#why");
+                var path=baritone.getPathingBehavior();
+                var route=path.getCurrent();
+                var action=baritone.push().isActive() ? baritone.push().progress() : baritone.getMineProcess().isActive()
+                        ? baritone.getMineProcess().decision() : "Цель "+path.getGoal();
+                yield status+". "+(backpack.status().isBlank() ? "" : backpack.status()+". ")+action+". Прямой участок до "+(route==null || route.directEnd()<0 ? "—"
+                        : route.getPath().positions().get(route.directEnd()).toShortString())
+                        +". "+survivalActions.assessment()+". Угроз "+threats.count()+". Последняя реакция: "+lastDecision+". "+path.stepMemory().reason()
+                        +". Сохранено: "+(journal==null || journal.pending()==null ? "—" : journal.pending());
+            }
+            case "escape" -> {
+                if (args.length!=0) throw new IllegalArgumentException("#escape");
+                threats.scan(ctx);
+                var exit=ExitSearch.choose(ctx,threats.nearby(ctx.player().position(),true));
+                baritone.getCustomGoalProcess().setGoalAndPath(exit);
+                rememberJob("escape");
+                yield "Ищу безопасный выход.";
+            }
+            case "lumber" -> {
+                if (args.length>1) throw new IllegalArgumentException("#lumber [количество]");
+                int count=args.length==0 ? 0 : Integer.parseInt(args[0]);
+                if (count<0 || count==0 && args.length>0) throw new IllegalArgumentException("Требуется положительное количество.");
+                baritone.getMineProcess().lumber(count);
+                rememberJob(count==0 ? "lumber" : "lumber "+count);
+                yield "Заготавливаю древесину с пересадкой при наличии саженцев.";
+            }
             case "queue" -> queue.command(args);
-            case "depot" -> depot.command(args);
+            case "depot" -> args.length>0 && args[0].equals("pack") ? backpack.command(args) : depot.command(args);
             case "guard" -> {
                 if (args.length != 0) throw new IllegalArgumentException("#guard");
                 var p = ctx.player();

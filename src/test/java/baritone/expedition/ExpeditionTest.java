@@ -30,6 +30,17 @@ import static org.junit.Assert.*;
 
 public class ExpeditionTest {
     @Test
+    public void keepMovingWhenAlreadyOpeningAGap() {
+        Vec3 enemy = new Vec3(-2.4,0,0);
+        var c = new Threats.Contact(enemy,enemy.scale(0.8),5,false);
+        Vec3 ahead = new Vec3(6,0,1);
+        assertTrue(MeleeBypass.escaping(c,Vec3.ZERO,ahead.scale(0.02),ahead));
+        assertFalse(MeleeBypass.escaping(c,Vec3.ZERO,Vec3.ZERO,ahead));
+        assertFalse(MeleeBypass.escaping(c,Vec3.ZERO,ahead.scale(-0.02),ahead));
+        assertFalse(MeleeBypass.escaping(c,Vec3.ZERO,ahead.scale(0.02),ahead.scale(-1)));
+    }
+
+    @Test
     public void foodIsReservedUntilItCanHelp() {
         assertFalse(Survival.needFood(5, 20, 20));
         assertFalse(Survival.needFood(20, 20, 19));
@@ -128,6 +139,20 @@ public class ExpeditionTest {
         assertEquals(3, moving.distance(Vec3.ZERO), 0);
         assertEquals(0, moving.distance(new Vec3(5, 0, 0)), 0);
         assertEquals(0, moving.distance(new Vec3(3, 0, 0)), 0);
+    }
+
+    @Test
+    public void aPursuerIsDifferentFromAnIntercept() {
+        var behind = new Threats.Contact(new Vec3(0,0,-5),new Vec3(0,0,-4),6,false);
+        var crossing = new Threats.Contact(new Vec3(4,0,5),new Vec3(2,0,5),6,false);
+        var close = new Threats.Contact(new Vec3(0,0,-2),new Vec3(0,0,-1),6,false);
+        var forward = new Vec3(0,0,1);
+        assertFalse(MeleeBypass.threatens(behind,Vec3.ZERO,forward));
+        assertTrue(MeleeBypass.threatens(crossing,Vec3.ZERO,forward));
+        assertTrue(MeleeBypass.threatens(close,Vec3.ZERO,forward));
+        assertTrue(MeleeBypass.threatens(behind,Vec3.ZERO,Vec3.ZERO));
+        assertEquals(4,MeleeBypass.clearance(Vec3.ZERO,forward.scale(8),behind.predicted()),0);
+        assertEquals(2,MeleeBypass.clearance(Vec3.ZERO,forward.scale(8),crossing.predicted()),0);
     }
 
     @Test

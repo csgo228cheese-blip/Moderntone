@@ -119,7 +119,10 @@ public class ExecutionControlCommands {
                 args.requireMax(0);
                 baritone.getBuilderProcess().resume();
                 if (!paused[0]) {
-                    throw new CommandInvalidStateException("Not paused");
+                    try {
+                        if (((baritone.Baritone)baritone).expedition().restore()) return;
+                    } catch (IllegalArgumentException ex) { throw new CommandInvalidStateException(ex.getMessage()); }
+                    throw new CommandInvalidStateException("Нет паузы или сохранённой задачи в этом мире.");
                 }
                 paused[0] = false;
                 logDirect("Resumed");
@@ -138,7 +141,7 @@ public class ExecutionControlCommands {
             @Override
             public List<String> getLongDesc() {
                 return Arrays.asList(
-                        "The resume command tells Baritone to resume whatever it was doing when you last used pause.",
+                        "Resume a pause or restore the last unfinished job in this world after reconnecting.",
                         "",
                         "Usage:",
                         "> resume"
@@ -180,6 +183,7 @@ public class ExecutionControlCommands {
                     paused[0] = false;
                 }
                 baritone.getPathingBehavior().cancelEverything();
+                ((baritone.Baritone)baritone).expedition().rememberJob(null);
                 logDirect("ok canceled");
             }
 

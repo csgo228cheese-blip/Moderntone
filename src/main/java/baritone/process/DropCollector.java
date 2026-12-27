@@ -18,7 +18,10 @@
 package baritone.process;
 
 import baritone.Baritone;
+import baritone.pathing.path.LocalSteering;
 import baritone.api.pathing.goals.GoalBlock;
+import baritone.api.pathing.goals.GoalComposite;
+import baritone.pathing.movement.MovementHelper;
 import baritone.api.process.PathingCommand;
 import baritone.api.process.PathingCommandType;
 import baritone.api.utils.IPlayerContext;
@@ -39,7 +42,12 @@ final class DropCollector {
     private final IPlayerContext ctx;
     private final Map<BlockPos, Integer> pending = new HashMap<>();
     private final Map<UUID, ItemEntity> drops = new LinkedHashMap<>();
-    private int clock, since, nextDiscard;
+    private final Map<UUID, Integer> deferred = new HashMap<>();
+    private ItemEntity target;
+    private BlockPos destination;
+    private double bestDistance;
+    private int clock, idle, nextDiscard;
+    private boolean alternate;
     private boolean collecting;
     private PathingCommand route;
 
@@ -53,7 +61,9 @@ final class DropCollector {
         drops.clear();
         collecting = false;
         route = null;
-        since = clock = nextDiscard = 0;
+        deferred.clear();
+        target = null;
+        clock = nextDiscard = 0;
     }
 
     void broken(BlockPos pos) {
@@ -70,6 +80,10 @@ final class DropCollector {
         int seen = drops.values().stream().map(ItemEntity::getItem).filter(filter::has)
                 .mapToInt(net.minecraft.world.item.ItemStack::getCount).sum();
         return Math.max(pending.size(), seen);
+    }
+
+    boolean available(ItemEntity item) {
+        return item.isAlive() && !deferred.containsKey(item.getUUID()) && fits(item.getItem());
     }
 
     boolean fits(ItemStack stack) {
@@ -108,44 +122,113 @@ final class DropCollector {
             reset();
             return;
         }
+        deferred.values().removeIf(until -> until <= clock);
         pending.entrySet().removeIf(entry -> {
             boolean found = false;
             for (var item : ctx.world().getEntitiesOfClass(ItemEntity.class, new AABB(entry.getKey()).inflate(1.25))) {
-                if (!item.isAlive() || item.tickCount > 20 || item.getItem().isEmpty()) continue;
+                if (!item.isAlive() || deferred.containsKey(item.getUUID())) continue;
                 var stack = item.getItem();
-                if (filter.has(stack)) found = true;
+                // Merging with an older entity does not reset its age.
+                if (!filter.has(stack)) continue;
+                found = true;
                 if (fits(stack) || makeRoom(stack, filter)) drops.put(item.getUUID(), item);
             }
             return found || entry.getValue() <= clock;
         });
+        // A delayed spawn, merged stack or a drop from a path-clearing break can
+        // appear after the original block's observation window has closed.
+        if (clock % 5 == 1 && !ctx.player().isCreative()) {
+            for (var item : ctx.world().getEntitiesOfClass(ItemEntity.class,ctx.player().getBoundingBox().inflate(3))) {
+                if (filter.has(item.getItem()) && available(item)) drops.put(item.getUUID(),item);
+            }
+        }
         drops.values().removeIf(item -> !item.isAlive() || !fits(item.getItem()));
+        if (target != null && drops.get(target.getUUID()) != target) {
+            target = null;
+            route = null;
+        }
         if (!busy()) {
             collecting = false;
             route = null;
         }
     }
 
+    private PathingCommand approach(BlockPos at) {
+        // Use the same pickup volume as Player.aiStep, projected onto walkable feet positions.
+        List<GoalBlock> goals = new ArrayList<>();
+        if (!alternate) {
+            var volume = ctx.player().getBoundingBox().inflate(1, 0.5, 1).move(ctx.player().position().scale(-1));
+            for (var cursor : BlockPos.betweenClosed(at.offset(-1,-2,-1), at.offset(1,1,1))) {
+                BlockPos p = cursor.immutable();
+                if (p.equals(ctx.playerFeet()) || !ctx.world().hasChunkAt(p)
+                        || !volume.move(p.getX()+0.5,p.getY(),p.getZ()+0.5).intersects(target.getBoundingBox())
+                        || !ctx.world().isEmptyBlock(p) || !ctx.world().isEmptyBlock(p.above())
+                        || !MovementHelper.canWalkOn(ctx,p.below())
+                        || MovementHelper.avoidWalkingInto(ctx.world().getBlockState(p.below()))) continue;
+                goals.add(new GoalBlock(p));
+            }
+        }
+        destination = at;
+        bot.getPathingBehavior().cancelSegmentIfSafe();
+        return new PathingCommandContext(goals.isEmpty() ? new GoalBlock(at)
+                : new GoalComposite(goals.toArray(GoalBlock[]::new)), PathingCommandType.SET_GOAL_AND_PATH,
+                new CalculationContext(bot, true, true));
+    }
+
     PathingCommand collect(boolean failed) {
         if (!busy()) return null;
-        if (!collecting) {
-            collecting = true;
-            since = clock;
+        collecting = true;
+        if (target == null) {
+            target = drops.values().stream().min(Comparator.comparingDouble(ctx.player()::distanceToSqr)).orElse(null);
+            if (target == null) return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
+            alternate = false;
+            bestDistance = Double.POSITIVE_INFINITY;
+            idle = 0;
         }
-        if (failed || clock - since > 140) {
-            bot.getPathingBehavior().logDirect("Не удалось подобрать предметы. Проверьте свободные слоты и доступ к добыче.");
-            reset();
-            return null;
+        double distance = ctx.player().distanceTo(target);
+        if (distance < bestDistance - 0.1) {
+            bestDistance = distance;
+            idle = 0;
         }
-        ItemEntity nearest = drops.values().stream().min(Comparator.comparingDouble(ctx.player()::distanceToSqr)).orElse(null);
-        if (nearest == null || ctx.player().distanceToSqr(nearest) < 0.8) {
+        boolean touching = ctx.player().getBoundingBox().inflate(1,0.5,1).intersects(target.getBoundingBox());
+        boolean sameRoute = route != null && target.blockPosition().equals(destination);
+        boolean missed = sameRoute && !touching && route.goal.isInGoal(ctx.playerFeet());
+        if (++idle > 100 || (sameRoute && failed && !touching) || (missed && !alternate)) {
+            route = null;
+            if (alternate || touching) {
+                bot.getPathingBehavior().logDirect((touching ? "Нет подтверждения подбора " : "Нет пути к предмету ")
+                        + target.getItem() + " в " + target.blockPosition().toShortString());
+                deferred.put(target.getUUID(), clock + 200);
+                drops.remove(target.getUUID());
+                target = null;
+                collecting = busy();
+                return collecting ? new PathingCommand(null, PathingCommandType.REQUEST_PAUSE) : null;
+            }
+            alternate = true;
+            idle = 0;
+        }
+        if (touching) {
+            route = null;
             return new PathingCommand(null, PathingCommandType.REQUEST_PAUSE);
         }
-        BlockPos at = nearest.blockPosition();
-        if (route == null || !route.goal.isInGoal(at)) {
-            bot.getPathingBehavior().cancelSegmentIfSafe();
-            route = new PathingCommandContext(new GoalBlock(at), PathingCommandType.SET_GOAL_AND_PATH,
-                    new CalculationContext(bot, true, true));
+        if (!alternate && idle<20 && distance<3.15) {
+            var box=ctx.player().getBoundingBox().inflate(1,0.5,1);
+            var item=target.getBoundingBox();
+            if (box.maxY>item.minY && box.minY<item.maxY) {
+                // Aim for the nearest point inside the pickup volume, not the item centre.
+                double dx=target.getX()-ctx.player().getX(), dz=target.getZ()-ctx.player().getZ();
+                double reach=ctx.player().getBbWidth()/2.0+0.85;
+                var goal=ctx.player().position().add(dx-Math.clamp(dx,-reach,reach),0,dz-Math.clamp(dz,-reach,reach));
+                var step=LocalSteering.near(bot,ctx,goal);
+                if (step!=null && (step.ticks()>0 || ctx.player().getDeltaMovement().horizontalDistance()>0.03)) {
+                    if (route!=null) bot.getPathingBehavior().cancelSegmentIfSafe();
+                    route=null;
+                    step.apply(bot,false);
+                    return new PathingCommand(null,PathingCommandType.REQUEST_PAUSE);
+                }
+            }
         }
+        if (route == null || !sameRoute) route = approach(target.blockPosition());
         return route;
     }
 }

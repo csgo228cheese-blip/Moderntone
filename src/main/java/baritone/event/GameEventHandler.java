@@ -111,6 +111,10 @@ public final class GameEventHandler implements IEventBus, Helper {
 
     @Override
     public void onBlockChange(BlockChangeEvent event) {
+        var mining = baritone.getMineProcess();
+        if (mining != null && mining.isActive()) {
+            event.getBlocks().forEach(change -> mining.changed(change.first()));
+        }
         if (Baritone.settings().repackOnAnyBlockChange.value) {
             final boolean keepingTrackOf = event.getBlocks().stream()
                     .map(Pair::second).map(BlockState::getBlock)

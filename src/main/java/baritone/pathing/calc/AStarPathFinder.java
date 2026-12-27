@@ -186,6 +186,7 @@ public final class AStarPathFinder extends AbstractNodeCostSearch {
                 if (hasFailures) {
                     actionCost += memory.penalty(BlockPos.asLong(currentNode.x, currentNode.y, currentNode.z),
                             BlockPos.asLong(res.x, res.y, res.z));
+                    if (!Double.isFinite(actionCost)) continue;
                 }
                 PathNode neighbor = getNodeAtPosition(res.x, res.y, res.z, hashCode);
                 double tentativeCost = currentNode.cost + actionCost;

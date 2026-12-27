@@ -86,7 +86,7 @@ public class MixinClientPlayerEntity {
             at = @At(
                     value = "INVOKE",
                     target = "net/minecraft/client/player/AbstractClientPlayer.tick()V",
-                    shift = At.Shift.AFTER
+                    shift = At.Shift.BEFORE
             )
     )
     private void onPreUpdate(CallbackInfo ci) {

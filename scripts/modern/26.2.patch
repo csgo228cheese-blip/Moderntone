@@ -206,9 +206,10 @@ index ebaee5e4..b812e7e9 100644
  import net.minecraft.world.entity.monster.Enemy;
  import net.minecraft.world.entity.monster.RangedAttackMob;
  import net.minecraft.world.entity.monster.spider.Spider;
-@@ -79,7 +79,7 @@ final class Threats {
+@@ -79,8 +79,8 @@ final class Threats {
          boolean vulnerable = exposed(player.getHealth(), player.getArmorValue(), player.getFoodData().getFoodLevel());
          ctx.entitiesStream().filter(e -> e instanceof Mob && e.isAlive() && e.distanceToSqr(player) <= 24 * 24)
+                 .filter(Threats::canHarm)
                  .map(e -> (Mob) e).filter(m -> m instanceof Enemy || m.getTarget() == player)
 -                .filter(m -> !(m instanceof Enderman ender) || ender.isCreepy())
 +                .filter(m -> !(m instanceof EnderMan ender) || ender.isCreepy())
@@ -308,7 +309,7 @@ index da5ca794..3727137c 100644
  
 @@ -56,7 +55,7 @@ public class BlockPlaceHelper {
          rightClickTimer = Baritone.settings().rightClickSpeed.value - BASE_PLACE_DELAY;
-         for (InteractionHand hand : InteractionHand.values()) {
+         for (InteractionHand hand : order(offhand)) {
              if (ctx.playerController().processRightClickBlock(ctx.player(), ctx.world(), hand, live).consumesAction()) {
 -                ctx.player().swing(hand, SwingAnimation.DEFAULT, false);
 +                ctx.player().swing(hand);

@@ -644,7 +644,11 @@ public interface MovementHelper extends ActionCosts, Helper {
      * @param b   the blockstate to mine
      */
     static void switchToBestToolFor(IPlayerContext ctx, BlockState b) {
-        switchToBestToolFor(ctx, b, new ToolSet(ctx.player()), BaritoneAPI.getSettings().preferSilkTouch.value);
+        prepareTool(ctx,b);
+    }
+
+    static boolean prepareTool(IPlayerContext ctx, BlockState b) {
+        return switchToBestToolFor(ctx, b, new ToolSet(ctx.player()), BaritoneAPI.getSettings().preferSilkTouch.value);
     }
 
     /**
@@ -654,10 +658,13 @@ public interface MovementHelper extends ActionCosts, Helper {
      * @param b   the blockstate to mine
      * @param ts  previously calculated ToolSet
      */
-    static void switchToBestToolFor(IPlayerContext ctx, BlockState b, ToolSet ts, boolean preferSilkTouch) {
+    static boolean switchToBestToolFor(IPlayerContext ctx, BlockState b, ToolSet ts, boolean preferSilkTouch) {
         if (Baritone.settings().autoTool.value && !Baritone.settings().assumeExternalAutoTool.value) {
-            ctx.player().getInventory().setSelectedSlot(ts.getBestSlot(b.getBlock(), preferSilkTouch));
+            int slot=ts.choose(b.getBlock(),preferSilkTouch,Baritone.settings().allowInventory.value ? 36 : 9);
+            if (slot < 9) ctx.player().getInventory().setSelectedSlot(slot);
+            else return ((Baritone) BaritoneAPI.getProvider().getBaritoneForPlayer(ctx.player())).getInventoryBehavior().equipTool(slot);
         }
+        return true;
     }
 
     static void moveTowards(IPlayerContext ctx, MovementState state, BlockPos pos) {

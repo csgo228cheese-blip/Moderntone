@@ -31,6 +31,7 @@ final class MiningSession {
     private final Baritone bot;
     private final IPlayerContext ctx;
     private BlockPos target, last, before;
+    private int waitingForTool;
     private int age, misses, timeout;
     private boolean held, warned;
     private Rotation aim;
@@ -61,7 +62,7 @@ final class MiningSession {
     void release(boolean endStroke) {
         target = null;
         aim = null;
-        age = misses = 0;
+        waitingForTool = age = misses = 0;
         if (endStroke) held = false;
     }
 
@@ -128,6 +129,9 @@ final class MiningSession {
             boolean adjacent = last != null && last.distSqr(p) == 1;
             double score = cost(Math.sqrt(p.distToCenterSqr(ctx.playerHead())), angle.getYaw() - view.getYaw(),
                     angle.getPitch() - view.getPitch(), adjacent);
+            // Leave supports on the return route for last. The player can step
+            // off this stance before taking the final exposed supports.
+            if (bot.getMineProcess().reservedSupport(p)) score+=100;
             if (dense) {
                 int depth = Math.max(0, ctx.playerFeet().getY() - p.getY());
                 score += 6 * depth * depth;
@@ -165,6 +169,7 @@ final class MiningSession {
             }
             held &= last != null && last.distSqr(next) <= 2;
             target = next.immutable();
+            bot.getMineProcess().trackRoot(target);
         }
         if (!allowed(target, filter, excluded, face != null)) {
             release(true);
@@ -173,7 +178,13 @@ final class MiningSession {
         BlockState state = ctx.world().getBlockState(target);
         // Keep the hand and the selected face stable for the whole break.
         if (age == 0) {
-            MovementHelper.switchToBestToolFor(ctx, state);
+            if (!MovementHelper.prepareTool(ctx,state)) {
+                if (++waitingForTool < 60 + Math.max(0,Baritone.settings().ticksBetweenInventoryMoves.value)) return true;
+                bot.getPathingBehavior().logDirect("Не удалось перенести инструмент на панель.");
+                excluded.add(target);
+                release(true);
+                return false;
+            }
             if (!ctx.player().isCreative() && state.requiresCorrectToolForDrops()
                     && !Baritone.settings().assumeExternalAutoTool.value
                     && !ctx.player().getMainHandItem().isCorrectToolForDrops(state)) {

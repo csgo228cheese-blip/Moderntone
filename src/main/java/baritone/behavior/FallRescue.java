@@ -46,7 +46,8 @@ final class FallRescue {
         if (velocity.y > -0.32 || player.isUsingItem()) return;
         int bucket = -1;
         for (int i = 0; i < 9; i++) if (inv.getItem(i).is(Items.WATER_BUCKET)) { bucket = i; break; }
-        if (bucket < 0) return;
+        boolean offhand = player.getOffhandItem().is(Items.WATER_BUCKET);
+        if (bucket < 0 && !offhand) return;
         var point = player.position();
         var delta = velocity;
         for (int i = 0; i < 16; i++) {
@@ -62,7 +63,8 @@ final class FallRescue {
                 if (velocity.horizontalDistance() < 0.01) aim = ctx.playerRotations().withPitch(90);
                 bot.getLookBehavior().updateTarget(aim, true);
                 if (previous < 0) previous = inv.getSelectedSlot();
-                inv.setSelectedSlot(slot = bucket);
+                if (offhand) bot.getInputOverrideHandler().preferOffhand();
+                else inv.setSelectedSlot(slot = bucket);
                 var input = bot.getInputOverrideHandler();
                 input.setInputForceState(Input.CLICK_LEFT, false);
                 input.setInputForceState(Input.CLICK_RIGHT, ctx.objectMouseOver() instanceof BlockHitResult trace

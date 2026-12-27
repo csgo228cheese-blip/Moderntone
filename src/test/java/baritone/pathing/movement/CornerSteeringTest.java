@@ -22,6 +22,16 @@ import static org.junit.Assert.*;
 
 public class CornerSteeringTest {
     @Test
+    public void turnVariationIsStableAndBounded() {
+        var state = new MovementState();
+        for (int i = 0; i <= 100; i++) {
+            assertSame(state.turn(), state.turn());
+            double lead = state.turn().adjust(0.36, i * 0.02, i * 0.003);
+            assertTrue(lead >= 0.23 && lead < 0.39);
+        }
+    }
+
+    @Test
     public void noLeadOnStraightLinesReversalsOrDistantTurns() {
         assertEquals(0, CornerSteering.lead(1, 0, 1, 0, 0.5), 0);
         assertEquals(0, CornerSteering.lead(1, 0, -1, 1, 0.5), 0);

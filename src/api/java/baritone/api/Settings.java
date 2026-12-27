@@ -774,6 +774,11 @@ public final class Settings {
     public final Setting<Boolean> rememberTerrain = new Setting<>(true);
 
     /** Prefer reachable ore with low turn cost and keep the target until broken. */
+    public final Setting<Boolean> pushContinueOnActivity = new Setting<>(false);
+    public final Setting<Boolean> allowToolBreak = new Setting<>(false);
+    public final Setting<Boolean> preserveFortune = new Setting<>(true);
+    public final Setting<Boolean> useShulkerBackpacks = new Setting<>(false);
+    public final Setting<Boolean> defensiveCombat = new Setting<>(true);
     public final Setting<Boolean> smartMining = new Setting<>(true);
 
     /** Only discard explicitly listed, unmodified spare stacks when a mining drop needs space. */
@@ -782,6 +787,9 @@ public final class Settings {
 
     /** Follow clear ground sections at continuous bearings between path nodes. */
     public final Setting<Boolean> directWalking = new Setting<>(true);
+
+    /** Spend food on sprint jumps only on validated, uniform stretches with a safe runout. */
+    public final Setting<Boolean> sprintJumps = new Setting<>(true);
 
     /** Anticipate ordinary flat turns on an open floor and slow down at right angles. */
     public final Setting<Boolean> anticipateTurns = new Setting<>(true);

@@ -28,6 +28,12 @@ import java.util.Optional;
 public class MovementState {
 
     private MovementStatus status;
+    private CornerSteering.Turn turn;
+
+    CornerSteering.Turn turn() {
+        if (turn == null) turn = CornerSteering.Turn.sample();
+        return turn;
+    }
     private MovementTarget target = new MovementTarget();
     private final Map<Input, Boolean> inputState = new HashMap<>();
 

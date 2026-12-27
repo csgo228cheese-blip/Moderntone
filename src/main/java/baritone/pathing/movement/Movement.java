@@ -17,6 +17,8 @@
 
 package baritone.pathing.movement;
 
+import baritone.pathing.path.MotionForecast;
+
 import baritone.Baritone;
 import baritone.api.IBaritone;
 import baritone.api.pathing.movement.IMovement;
@@ -145,6 +147,16 @@ public abstract class Movement implements IMovement, MovementHelper {
                         r.withPitch(ctx.player().getY() < dest.y - 0.25 ? -12f : 3f), false)));
             } else if (!wading) currentState.setInput(Input.JUMP, true);
             else if (dest.y <= src.y) currentState.setInput(Input.JUMP, false);
+        }
+        if (ctx.player().isInWater() && Boolean.TRUE.equals(currentState.getInputStates().get(Input.MOVE_FORWARD))
+                && !currentState.getTarget().hasToForceRotations()) {
+            var water=MotionForecast.surface(ctx,ctx.playerFeet());
+            if (water.flow().horizontalDistance()>0.0001) currentState.getTarget().getRotation().ifPresent(r -> {
+                double a=Math.toRadians(r.getYaw());
+                var dir=MotionForecast.compensateFlow(water,new net.minecraft.world.phys.Vec3(-Math.sin(a),0,Math.cos(a)));
+                currentState.setTarget(new MovementState.MovementTarget(new baritone.api.utils.Rotation(
+                        (float)Math.toDegrees(Math.atan2(-dir.x,dir.z)),r.getPitch()),false));
+            });
         }
         if (ctx.player().isInWall()) {
             ctx.getSelectedBlock().ifPresent(pos -> MovementHelper.switchToBestToolFor(ctx, BlockStateInterface.get(ctx, pos)));

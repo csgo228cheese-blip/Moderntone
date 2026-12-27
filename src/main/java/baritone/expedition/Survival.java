@@ -41,8 +41,87 @@ final class Survival {
     private final IPlayerContext ctx;
     private int original = -1, selected = -1, eating, coverTicks, cooldown;
     private boolean using, defending;
+    private InteractionHand foodHand=InteractionHand.MAIN_HAND;
     private int defendUntil, resumeAt;
     private BlockPos cover;
+    private int arrowTime;
+    private Vec3 arrow;
+    private boolean piercing;
+    private double blast;
+    private int nextStrike,aimSince;
+
+    void clearSense() {
+        blast=0;
+        arrow=null;
+        piercing=false;
+    }
+
+    void sense(List<Threats.Contact> contacts) {
+        arrowTime=Integer.MAX_VALUE;
+        arrow=null;
+        piercing=false;
+        var p=ctx.player();
+        for (var shot:ctx.world().getEntitiesOfClass(net.minecraft.world.entity.projectile.arrow.AbstractArrow.class,
+                p.getBoundingBox().inflate(32))) {
+            if (shot.getOwner()==p || shot.getDeltaMovement().lengthSqr()<0.01) continue;
+            int t=DangerModel.impact(shot.position(),shot.getDeltaMovement(),p.getBoundingBox(),p.getDeltaMovement(),this::occluded);
+            if (t<arrowTime) { arrowTime=t; arrow=shot.position(); piercing=shot.getPierceLevel()>0; }
+        }
+        blast=0;
+        for (var c:contacts) if (c.explosive() && c.distance(p.position())<=12)
+            blast+=DangerModel.estimate(ctx,c.now().add(0,0.08,0),c.power());
+    }
+
+    String assessment() {
+        return "Взрыв ≈ "+Math.round(blast)+" HP"+(arrow==null ? "" : ", стрела через "+arrowTime+" т.");
+    }
+
+    boolean combat(List<Threats.Contact> threats,int tick) {
+        var p=ctx.player();
+        if (!Baritone.settings().defensiveCombat.value || threats.size()!=1 || arrow!=null || blast>0
+                || p.getHealth()<14 || !p.onGround() || p.isUsingItem() || baritone.utils.GameAccess.screen(ctx)
+                || p.containerMenu!=p.inventoryMenu || tick<nextStrike) return false;
+        var contact=threats.getFirst();
+        if (contact.explosive() || contact.ranged() || contact.now().distanceTo(p.position())>2.85) return false;
+        var mob=ctx.world().getEntitiesOfClass(net.minecraft.world.entity.Mob.class,p.getBoundingBox().inflate(3)).stream()
+                .filter(m->m.isAlive() && m instanceof net.minecraft.world.entity.monster.Enemy
+                        && m.position().distanceToSqr(contact.now())<0.05 && p.hasLineOfSight(m)).findFirst().orElse(null);
+        if (mob==null) return false;
+        boolean weapon=select(s -> s.is(net.minecraft.tags.ItemTags.SWORDS) && !baritone.utils.ToolSet.protectedTool(s));
+        if (!weapon && !select(s -> s.is(net.minecraft.tags.ItemTags.AXES) && !baritone.utils.ToolSet.protectedTool(s))
+                && !select(ItemStack::isEmpty)) return false;
+        if (aimSince==0) aimSince=tick;
+        if (tick-aimSince>9) {
+            nextStrike=tick+12;
+            aimSince=0;
+            return false;
+        }
+        var aim=RotationUtils.calcRotationFromVec3d(ctx.playerHead(),mob.getBoundingBox().getCenter(),ctx.playerRotations());
+        bot.getLookBehavior().updateTarget(aim,true);
+        if (p.getAttackStrengthScale(0.5f)>0.95 && ctx.minecraft().hitResult instanceof EntityHitResult hit && hit.getEntity()==mob) {
+            ctx.minecraft().gameMode.attack(p,mob);
+            baritone.utils.GameAccess.swing(p);
+            nextStrike=tick+12;
+            aimSince=0;
+        }
+        return true;
+    }
+
+    boolean safeBackstep(Threats.Contact enemy) {
+        var p=ctx.player();
+        Vec3 retreat=p.position().subtract(enemy.now()).multiply(1,0,1).normalize();
+        if (p.getLookAngle().dot(retreat)>-0.86) return false;
+        var box=p.getBoundingBox().move(retreat.scale(0.9));
+        for (var pos:BlockPos.betweenClosed(BlockPos.containing(box.minX,box.minY,box.minZ),
+                BlockPos.containing(box.maxX,box.minY,box.maxZ))) if (!open(pos)) return false;
+        return ctx.world().noCollision(p,box);
+    }
+
+    boolean incoming() { return arrow!=null; }
+    boolean canEat(List<Threats.Contact> nearby) {
+        return arrow==null && blast<1 && nearby.stream().allMatch(c -> !c.urgent() && c.distance(ctx.player().position())>6
+                && occluded(c.now().add(0,1.4,0),ctx.playerHead()));
+    }
 
     Survival(Baritone bot) {
         this.bot = bot;
@@ -80,6 +159,7 @@ final class Survival {
     void reset() {
         release();
         cover = null;
+        arrow=null; nextStrike=aimSince=0; blast=0;
         cooldown = coverTicks = defendUntil = resumeAt = 0;
     }
 
@@ -87,7 +167,7 @@ final class Survival {
         return hunger < 20 && (hunger <= 16 || health < maxHealth);
     }
 
-    private static boolean safeFood(ItemStack stack) {
+    static boolean safeFood(ItemStack stack) {
         return !stack.has(DataComponents.CUSTOM_NAME) && (Depot.food(stack) || stack.is(Items.APPLE)
                 || stack.is(Items.CARROT) || stack.is(Items.COOKED_RABBIT) || stack.is(Items.COOKED_MUTTON)
                 || stack.is(Items.COOKED_SALMON) || stack.is(Items.COOKED_COD) || stack.is(Items.PUMPKIN_PIE)
@@ -98,7 +178,7 @@ final class Survival {
         var p = ctx.player();
         if (!Baritone.settings().autoEat.value || ctx.minecraft().screen != null || p.containerMenu != p.inventoryMenu
                 || !needFood(p.getHealth(), p.getMaxHealth(), p.getFoodData().getFoodLevel())
-                || p.isUsingItem() && !using || using && !safeFood(p.getMainHandItem())) {
+                || p.isUsingItem() && !using || using && !safeFood(p.getItemInHand(foodHand))) {
             release();
             return false;
         }
@@ -109,9 +189,10 @@ final class Survival {
             }
             return true;
         }
-        if (ctx.minecraft().options.keyUse.isDown() || !select(Survival::safeFood)) return false;
+        foodHand=safeFood(p.getOffhandItem()) ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+        if (ctx.minecraft().options.keyUse.isDown() || foodHand==InteractionHand.MAIN_HAND && !select(Survival::safeFood)) return false;
         ctx.playerController().syncHeldItem();
-        ctx.playerController().processRightClick(p, ctx.world(), InteractionHand.MAIN_HAND);
+        ctx.playerController().processRightClick(p, ctx.world(), foodHand);
         if (!p.isUsingItem()) {
             release();
             return false;
@@ -143,9 +224,14 @@ final class Survival {
             if (length < 1 || length >= cost || !open(candidate)) continue;
             Vec3 at = Vec3.atBottomCenterOf(candidate);
             if (enemies.stream().anyMatch(c -> c.distance(at) < (c.explosive() ? 7 : 4))) continue;
-            Vec3 bow = archer.now().add(0, 1.6, 0);
-            if (occluded(bow, at.add(0, 1.5, 0)) && occluded(bow, at.add(0, 0.6, 0))) {
-                cost = length;
+            double score=length+DangerModel.risk(enemies,at)*0.6;
+            if (score>=cost) continue;
+            boolean hidden=enemies.stream().filter(Threats.Contact::ranged).allMatch(c -> {
+                Vec3 bow=c.now().add(0,1.6,0);
+                return occluded(bow,at.add(0,1.5,0)) && occluded(bow,at.add(0,0.6,0));
+            });
+            if (hidden) {
+                cost = score;
                 best = candidate.immutable();
             }
         }
@@ -161,37 +247,25 @@ final class Survival {
                 && !MovementHelper.avoidWalkingInto(state) && state.getFluidState().isEmpty();
     }
 
-    private Vec3 incomingArrow() {
-        var player = ctx.player();
-        for (var arrow : ctx.world().getEntitiesOfClass(net.minecraft.world.entity.projectile.arrow.AbstractArrow.class,
-                player.getBoundingBox().inflate(20))) {
-            var velocity = arrow.getDeltaMovement();
-            if (arrow.getOwner() == player || velocity.lengthSqr() < 0.04) continue;
-            var start = arrow.position();
-            if (player.getBoundingBox().inflate(0.55).clip(start, start.add(velocity.scale(12))).isPresent()
-                    && !occluded(start, ctx.playerHead())) return start;
-        }
-        return null;
-    }
-
     boolean defend(List<Threats.Contact> enemies, int tick) {
         var p = ctx.player();
         if (!Baritone.settings().autoShield.value || ctx.minecraft().screen != null || p.containerMenu != p.inventoryMenu
-                || !p.onGround() || p.isUsingItem() && !defending || tick < resumeAt) return false;
+                || !p.onGround() || p.isUsingItem() && !defending || tick < resumeAt && arrow==null && blast<p.getHealth()) return false;
         boolean off = p.getOffhandItem().is(Items.SHIELD);
         if (!off && p.getInventory().getNonEquipmentItems().stream().noneMatch(s -> s.is(Items.SHIELD))) return false;
-        Vec3 threat = incomingArrow();
+        if (piercing) return false;
+        Vec3 threat = arrow;
         if (threat == null) {
             var closest = enemies.stream().filter(c -> c.urgent() || c.distance(p.position()) <= (c.ranged() ? 16 : 3.6))
                     .filter(c -> !occluded(ctx.playerHead(), c.now().add(0, 1, 0)))
                     .min(java.util.Comparator.comparingDouble(c -> c.distance(p.position()) - (c.urgent() ? 10 : 0))).orElse(null);
             if (closest != null) threat = closest.now().add(0, 1, 0);
         }
-        if (defending && tick >= defendUntil) {
+        if (defending && tick >= defendUntil && arrow==null && enemies.stream().noneMatch(Threats.Contact::urgent)) {
             resumeAt = tick + 28;
             return false;
         }
-        if (threat == null && (!defending || tick + 13 < defendUntil)) return false;
+        if (threat == null && (!defending || tick >= defendUntil)) return false;
         InteractionHand hand = off ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
         if (!defending) {
             if (ctx.minecraft().options.keyUse.isDown() || !off && !select(s -> s.is(Items.SHIELD))) return false;
@@ -237,7 +311,8 @@ final class Survival {
             return false;
         }
         Predicate<ItemStack> preferred = s -> Baritone.settings().acceptableThrowawayItems.value.contains(s.getItem()) && solid(s, cover);
-        if (!select(preferred) && !select(s -> solid(s, cover))) return false;
+        if (solid(p.getOffhandItem(),cover)) bot.getInputOverrideHandler().preferOffhand();
+        else if (!select(preferred) && !select(s -> solid(s, cover))) return false;
         Vec3 top = Vec3.atBottomCenterOf(cover);
         Rotation aim = RotationUtils.calcRotationFromVec3d(ctx.playerHead(), top, ctx.playerRotations());
         bot.getLookBehavior().updateTarget(aim, true);

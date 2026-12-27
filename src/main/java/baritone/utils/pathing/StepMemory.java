@@ -26,7 +26,17 @@ import java.util.LinkedHashMap;
 /** Main-thread, per-world memory. A search only receives a copy of the active costs. */
 public final class StepMemory {
     private record Edge(long from, long to) {}
-    private record Failure(long until, double cost) {}
+    public enum Cause { COLLISION, TIMEOUT, UNLOADED, BLOCKED, MANUAL }
+    private record Failure(long until, double cost, int attempts, Cause cause) {}
+    private String reason="Нет ошибок перехода";
+    public String reason() { return reason; }
+    public boolean blocked(IMovement move) {
+        var f=failures.get(new Edge(move.getSrc().asLong(),move.getDest().asLong()));
+        return f!=null && f.attempts>=3;
+    }
+    public void remember(IMovement move, Cause cause) {
+        remember(move.getSrc().asLong(),move.getDest().asLong(),cause);
+    }
 
     private final LinkedHashMap<Edge, Failure> failures = new LinkedHashMap<>();
     private long tick;
@@ -43,10 +53,17 @@ public final class StepMemory {
     }
 
     void remember(long from, long to, boolean manual) {
+        remember(from,to,manual ? Cause.MANUAL : Cause.BLOCKED);
+    }
+    void remember(long from, long to, Cause cause) {
+        boolean manual = cause==Cause.MANUAL;
         Edge edge = new Edge(from, to);
         Failure previous = failures.remove(edge);
         double cost = manual ? 96 : previous == null ? 12 : Math.min(96, previous.cost * 2);
-        failures.put(edge, new Failure(tick + 600, cost));
+        int attempts=previous==null ? 1 : previous.attempts+1;
+        if (attempts>=3) cost=96;
+        reason=cause+" → "+net.minecraft.core.BlockPos.of(to).toShortString()+", попыток "+attempts+", штраф "+cost;
+        failures.put(edge,new Failure(tick+600,cost,attempts,cause));
         if (failures.size() > 64) failures.pollFirstEntry();
     }
 
@@ -64,13 +81,15 @@ public final class StepMemory {
 
     public void clear() {
         failures.clear();
+        reason="Нет ошибок перехода";
     }
 
     public Snapshot snapshot() {
         Snapshot copy = new Snapshot();
         failures.forEach((edge, failure) -> copy.bySource
                 .computeIfAbsent(edge.from, ignored -> new Long2DoubleOpenHashMap())
-                .put(edge.to, failure.cost));
+                .put(edge.to, failure.attempts >= 3 && failure.until-tick>400
+                        ? Double.POSITIVE_INFINITY : failure.cost));
         return copy;
     }
 

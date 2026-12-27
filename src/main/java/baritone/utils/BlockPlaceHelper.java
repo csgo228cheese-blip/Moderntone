@@ -37,7 +37,11 @@ public class BlockPlaceHelper {
         this.ctx = playerContext;
     }
 
-    public void tick(boolean rightClickRequested) {
+    private static InteractionHand[] order(boolean offhand) {
+        return offhand ? new InteractionHand[]{InteractionHand.OFF_HAND} : InteractionHand.values();
+    }
+
+    public void tick(boolean rightClickRequested, boolean offhand) {
         if (rightClickTimer > 0) {
             rightClickTimer--;
             return;
@@ -53,7 +57,7 @@ public class BlockPlaceHelper {
         if (!(ray instanceof BlockHitResult live) || live.getType() != HitResult.Type.BLOCK
                 || !live.getBlockPos().equals(hit.getBlockPos()) || live.getDirection() != hit.getDirection()) return;
         rightClickTimer = Baritone.settings().rightClickSpeed.value - BASE_PLACE_DELAY;
-        for (InteractionHand hand : InteractionHand.values()) {
+        for (InteractionHand hand : order(offhand)) {
             if (ctx.playerController().processRightClickBlock(ctx.player(), ctx.world(), hand, live).consumesAction()) {
                 ctx.player().swing(hand);
                 return;

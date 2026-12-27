@@ -37,7 +37,8 @@ final class TravelGaze {
         // Do not look back across a switchback or fixate on a block under our feet.
         if (Math.abs(lead) > 85) lead = 0;
         float direction = steering + (float) Math.clamp(lead * 0.15, -5, 5);
-        double slope = Math.toDegrees(Math.atan2(dy, Math.max(2, run)));
+        // Look along the route at eye level, not down at the feet of its final block.
+        double slope = Math.toDegrees(Math.atan2(dy, Math.max(6, run)));
         if (hold <= 0 || Math.abs(Rotation.normalizeYaw(direction - heading)) > 22) {
             heading = direction;
             hold = 28 + (int) (random.nextDouble() * 26);
@@ -47,7 +48,7 @@ final class TravelGaze {
         hold--;
         double weight = Double.isFinite(amount) ? Math.clamp(amount, 0, 2) : 0;
         return new Rotation(direction + (float) (weight * lateral),
-                (float) (7 - Math.clamp(slope, -26, 22) + weight * vertical));
+                (float) (2 - Math.clamp(slope, -18, 16) + weight * vertical));
     }
 
     void reset() { hold = 0; }

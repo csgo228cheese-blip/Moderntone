@@ -66,12 +66,8 @@ public final class InventoryBehavior extends Behavior implements Helper {
             return;
         }
         ticksSinceLastInventoryMove++;
-        if (firstValidThrowaway() >= 9) { // aka there are none on the hotbar, but there are some in main inventory
+        if (lastTickRequestedMove == null && firstValidThrowaway() >= 9) { // aka there are none on the hotbar, but there are some in main inventory
             requestSwapWithHotBar(firstValidThrowaway(), 8);
-        }
-        int pick = bestToolAgainst(Blocks.STONE);
-        if (pick >= 9) {
-            requestSwapWithHotBar(pick, 0);
         }
         if (lastTickRequestedMove != null) {
             logDebug("Remembering to move " + lastTickRequestedMove[0] + " " + lastTickRequestedMove[1] + " from a previous tick");
@@ -126,7 +122,8 @@ public final class InventoryBehavior extends Behavior implements Helper {
         return true;
     }
 
-    private int firstValidThrowaway() { // TODO offhand idk
+    private int firstValidThrowaway() {
+        if (Baritone.settings().acceptableThrowawayItems.value.contains(ctx.player().getOffhandItem().getItem())) return -1;
         NonNullList<ItemStack> invy = ctx.player().getInventory().getNonEquipmentItems();
         for (int i = 0; i < invy.size(); i++) {
             if (Baritone.settings().acceptableThrowawayItems.value.contains(invy.get(i).getItem())) {
@@ -136,27 +133,11 @@ public final class InventoryBehavior extends Behavior implements Helper {
         return -1;
     }
 
-    private int bestToolAgainst(Block against) {
-        NonNullList<ItemStack> invy = ctx.player().getInventory().getNonEquipmentItems();
-        int bestInd = -1;
-        double bestSpeed = -1;
-        for (int i = 0; i < invy.size(); i++) {
-            ItemStack stack = invy.get(i);
-            if (stack.isEmpty()) {
-                continue;
-            }
-            if (Baritone.settings().itemSaver.value && (stack.getDamageValue() + Baritone.settings().itemSaverThreshold.value) >= stack.getMaxDamage() && stack.getMaxDamage() > 1) {
-                continue;
-            }
-            if (stack.getItem().components().has(DataComponents.TOOL)) {
-                double speed = ToolSet.calculateSpeedVsBlock(stack, against.defaultBlockState()); // takes into account enchants
-                if (speed > bestSpeed) {
-                    bestSpeed = speed;
-                    bestInd = i;
-                }
-            }
-        }
-        return bestInd;
+    public boolean equipTool(int slot) {
+        var p=ctx.player();
+        if (p.containerMenu!=p.inventoryMenu || !p.inventoryMenu.getCarried().isEmpty() || p.isUsingItem()) return false;
+        int dest=p.getInventory().getSelectedSlot();
+        return requestSwapWithHotBar(slot,dest);
     }
 
     public boolean hasGenericThrowaway() {
@@ -200,33 +181,22 @@ public final class InventoryBehavior extends Behavior implements Helper {
             // acceptableThrowawayItems to the CalculationContext
             if (desired.test(item)) {
                 if (select) {
+                    baritone.getInputOverrideHandler().preferMainHand();
                     p.getInventory().setSelectedSlot(i);
                 }
                 return true;
             }
         }
-        if (desired.test(p.getItemBySlot(EquipmentSlot.OFFHAND))) {
-            // main hand takes precedence over off hand
-            // that means that if we have block A selected in main hand and block B in off hand, right clicking places block B
-            // we've already checked above ^ and the main hand can't possible have an acceptablethrowawayitem
-            // so we need to select in the main hand something that doesn't right click
-            // so not a shovel, not a hoe, not a block, etc
-            for (int i = 0; i < 9; i++) {
-                ItemStack item = inv.get(i);
-                if (item.isEmpty() || item.getItem().components().has(DataComponents.TOOL)) {
-                    if (select) {
-                        p.getInventory().setSelectedSlot(i);
-                    }
-                    return true;
-                }
-            }
+        if (desired.test(p.getOffhandItem())) {
+            if (select) baritone.getInputOverrideHandler().preferOffhand();
+            return true;
         }
 
         if (allowInventory) {
             for (int i = 9; i < 36; i++) {
                 if (desired.test(inv.get(i))) {
                     if (select) {
-                        requestSwapWithHotBar(i, 7);
+                        if (!requestSwapWithHotBar(i, 7)) return false;
                         p.getInventory().setSelectedSlot(7);
                     }
                     return true;

@@ -49,6 +49,10 @@ public class GotoCommand extends Command {
             Goal goal = args.getDatatypePost(RelativeGoal.INSTANCE, origin);
             logDirect(String.format("Going to: %s", goal.toString()));
             baritone.getCustomGoalProcess().setGoalAndPath(goal);
+            String saved=goal instanceof baritone.api.pathing.goals.GoalBlock g ? g.x+" "+g.y+" "+g.z
+                    : goal instanceof baritone.api.pathing.goals.GoalXZ g ? g.getX()+" "+g.getZ()
+                    : goal instanceof baritone.api.pathing.goals.GoalYLevel g ? ""+g.level : null;
+            if (saved!=null) ((baritone.Baritone)baritone).expedition().rememberJob("goto "+saved);
             return;
         }
         args.requireMax(1);

@@ -51,6 +51,17 @@ public class StepMemoryTest {
     }
 
     @Test
+    public void repeatedCollisionsCloseOnlyTheFailedDirectionForTenSeconds() {
+        for (int i=0;i<3;i++) memory.remember(4, 5, StepMemory.Cause.COLLISION);
+        var frozen = memory.snapshot();
+        assertTrue(Double.isInfinite(frozen.penalty(4,5)));
+        assertEquals(0,frozen.penalty(5,4),0);
+        for (int i=0;i<200;i++) memory.advance();
+        assertEquals(96,memory.snapshot().penalty(4,5),0);
+        assertTrue(Double.isInfinite(frozen.penalty(4,5)));
+    }
+
+    @Test
     public void boundedAndResettable() {
         for (int i = 0; i < 70; i++) memory.remember(i, i + 1, false);
         assertEquals(64, memory.size());

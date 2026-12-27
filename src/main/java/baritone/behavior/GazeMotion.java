@@ -23,7 +23,7 @@ import baritone.behavior.look.ForkableRandom;
 /** Smooth, nonperiodic offsets measured from a fixed aim, never from the previous frame. */
 final class GazeMotion {
     private final ForkableRandom random;
-    private final Curve slow = new Curve(), fast = new Curve();
+    private final Curve slow = new Curve(), fast = new Curve(), tremor = new Curve();
 
     GazeMotion(ForkableRandom random) { this.random = random; }
 
@@ -31,9 +31,10 @@ final class GazeMotion {
         if (!(strength > 0) || !Double.isFinite(strength)) return target;
         slow.advance(11, 19);
         fast.advance(4, 6);
+        tremor.advance(2, 2);
         double weight = Math.min(2, strength);
-        return new Rotation(target.getYaw() + (float) ((slow.x * 0.39 + fast.x * 0.095) * weight),
-                Rotation.clampPitch(target.getPitch() + (float) ((slow.y * 0.26 + fast.y * 0.065) * weight)));
+        return new Rotation(target.getYaw() + (float) ((slow.x * 0.355 + fast.x * 0.092 + tremor.x * 0.032) * weight),
+                Rotation.clampPitch(target.getPitch() + (float) ((slow.y * 0.235 + fast.y * 0.062 + tremor.y * 0.023) * weight)));
     }
 
     private final class Curve {

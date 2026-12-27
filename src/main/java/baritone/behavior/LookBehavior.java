@@ -194,6 +194,12 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
                 && trace.getBlockPos().equals(block) ? shifted : base;
     }
 
+    public void adjustCourse(float degrees) {
+        var view=ctx.playerRotations();
+        updateTarget(new Rotation(view.getYaw()+degrees,view.getPitch()),false);
+        target.localStep=true;
+    }
+
     public float walkHeadingError() {
         if (!smoothGround() || target.blockInteract) return 0;
         return Math.abs(Rotation.normalizeYaw(target.rotation.getYaw() - ctx.player().getYRot()));
@@ -204,7 +210,7 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
         var executor = baritone.getPathingBehavior().getCurrent();
         // An unchanged pitch is the movement API's signal that vertical aim is free.
         // Never reinterpret an explicit look, a placement or a reachable block face.
-        if (request.blockInteract || request.rotation.getPitch() != current.getPitch()
+        if (request.localStep || request.blockInteract || request.rotation.getPitch() != current.getPitch()
                 || player.isUsingItem() || player.isShiftKeyDown() || executor == null
                 || !baritone.getPathingBehavior().isPathing()) {
             gaze.reset();
@@ -214,9 +220,10 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
         int index = executor.directEnd();
         if (index < 0) index = Math.min(points.size() - 1, executor.getPosition() + 3);
         if (index < 0) return request.rotation;
-        var point = points.get(index);
-        return motion.offset(gaze.aim(request.rotation.getYaw(), point.getX() + 0.5 - player.getX(),
-                point.getY() - player.getY(), point.getZ() + 0.5 - player.getZ(),
+        var point = executor.lookAhead();
+        if (point == null) point = net.minecraft.world.phys.Vec3.atBottomCenterOf(points.get(index));
+        return motion.offset(gaze.aim(request.rotation.getYaw(), point.x - player.getX(),
+                point.y - player.getY(), point.z - player.getZ(),
                 Baritone.settings().cameraSway.value), Baritone.settings().cameraSway.value);
     }
 
@@ -242,12 +249,9 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
 
     @Override
     public void onPlayerRotationMove(RotationMoveEvent event) {
-        if (smoothGround() && !target.blockInteract) {
-            // No independent mouse perturbation on the movement vector.
-            event.setYaw(target.rotation.getYaw());
-            event.setPitch(target.rotation.getPitch());
-            return;
-        }
+        // PRE already applied the view for this tick. Keep vanilla jump and travel in that frame.
+        // A requested heading may still be several ticks away from the current view.
+        if (target != null && target.mode == Target.Mode.CLIENT) return;
         if (this.target != null) {
             final Rotation actual = this.processor.peekRotation(this.target.rotation);
             event.setYaw(actual.getYaw());
@@ -392,6 +396,7 @@ public final class LookBehavior extends Behavior implements ILookBehavior {
         public final Rotation rotation;
         public final Mode mode;
         public final boolean blockInteract;
+        private boolean localStep;
 
         public Target(Rotation rotation, Mode mode, boolean blockInteract) {
             this.rotation = rotation;

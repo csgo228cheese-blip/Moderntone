@@ -78,6 +78,8 @@ public class BlockOptionalMetaLookup {
     }
 
     public boolean has(ItemStack stack) {
+        // Silk Touch can drop the block itself instead of the sampled tool's loot.
+        if (stack.getItem() instanceof net.minecraft.world.item.BlockItem item && has(item.getBlock())) return true;
         int hash = ((IItemStack) (Object) stack).getBaritoneHash();
         hash -= stack.getDamageValue();
         return stackHashes.contains(hash);

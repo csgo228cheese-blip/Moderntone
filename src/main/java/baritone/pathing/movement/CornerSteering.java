@@ -55,17 +55,35 @@ public final class CornerSteering {
         if (a.getX() * b.getX() + a.getZ() * b.getZ() <= 0) state.setInput(Input.SPRINT, false);
         if (!clear(move, next.getDest())) return;
 
+        if (Baritone.settings().smoothLook.value) {
+            double speed = move.ctx.player().getDeltaMovement().horizontalDistance();
+            lead = state.turn().adjust(lead, distance, speed);
+        }
         Vec3 aim = center.add(b.getX() * lead, 0, b.getZ() * lead);
         Rotation current = move.ctx.playerRotations();
         Rotation target = RotationUtils.calcRotationFromVec3d(move.ctx.playerHead(), aim, current);
         state.setTarget(new MovementState.MovementTarget(target.withPitch(current.getPitch()), false));
     }
 
+    // Sample once for each committed turn. The approach remains inside the checked footprint.
+    record Turn(double onset, double gain, double pause) {
+        static Turn sample() {
+            var rng = java.util.concurrent.ThreadLocalRandom.current();
+            return new Turn(rng.nextDouble(-0.08, 0.08), rng.nextDouble(0.84, 1.06), rng.nextDouble(0.28, 0.72));
+        }
+        double adjust(double lead, double distance, double speed) {
+            double t = Math.clamp(1.5 - distance, 0, 1);
+            double hesitation = Math.max(0, 1 - Math.abs(t-pause)*4);
+            double factor = gain + onset*(1-t) + Math.clamp(speed-0.12, -0.08, 0.10) - 0.07*hesitation;
+            return lead * Math.clamp(factor, 0.65, 1.08);
+        }
+    }
+
     static double lead(int ax, int az, int bx, int bz, double distance) {
         int dot = ax * bx + az * bz;
         if (dot < 0 || ax * bz == az * bx) return 0;
         double t = Math.clamp(1.5 - distance, 0, 1);
-        return 0.36 * t * t * (3 - 2 * t) / Math.hypot(bx, bz);
+        return 0.36 * t / Math.hypot(bx, bz);
     }
 
     private static boolean clear(Movement move, BlockPos end) {

@@ -39,7 +39,10 @@ import java.util.Comparator;
 import java.util.List;
 
 final class Threats {
-    record Contact(Vec3 now, Vec3 predicted, double radius, boolean urgent, boolean explosive, boolean ranged) {
+    record Contact(Vec3 now, Vec3 predicted, double radius, boolean urgent, boolean explosive, boolean ranged, double power) {
+        Contact(Vec3 now,Vec3 predicted,double radius,boolean urgent,boolean explosive,boolean ranged) {
+            this(now,predicted,radius,urgent,explosive,ranged,3);
+        }
         Contact(Vec3 now, Vec3 predicted, double radius, boolean urgent) {
             this(now, predicted, radius, urgent, urgent, false);
         }
@@ -73,11 +76,17 @@ final class Threats {
         return hp <= 10 || armor < 5 || food <= 6;
     }
 
+    private static boolean canHarm(net.minecraft.world.entity.Entity entity) {
+        // Tiny vanilla slimes cannot deal contact damage. Magma cubes still can.
+        return !net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString().equals("minecraft:slime") || entity.getBbWidth()>0.6f;
+    }
+
     void scan(IPlayerContext ctx) {
         contacts.clear();
         var player = ctx.player();
         boolean vulnerable = exposed(player.getHealth(), player.getArmorValue(), player.getFoodData().getFoodLevel());
         ctx.entitiesStream().filter(e -> e instanceof Mob && e.isAlive() && e.distanceToSqr(player) <= 24 * 24)
+                .filter(Threats::canHarm)
                 .map(e -> (Mob) e).filter(m -> m instanceof Enemy || m.getTarget() == player)
                 .filter(m -> !(m instanceof EnderMan ender) || ender.isCreepy())
                 .filter(m -> !(m instanceof ZombifiedPiglin) || m.isAggressive() || m.getTarget() == player)
@@ -91,12 +100,19 @@ final class Threats {
                     Vec3 now = m.position();
                     Vec3 future = now.add(Math.clamp((now.x - m.xo) * 7, -2, 2), 0,
                             Math.clamp((now.z - m.zo) * 7, -2, 2));
-                    contacts.add(new Contact(now, future, radius, lit, m instanceof Creeper, ranged));
+                    boolean charged=m instanceof Creeper c && c.isPowered();
+                    contacts.add(new Contact(now, future, charged ? radius+6 : radius, lit, m instanceof Creeper, ranged, charged ? 6 : 3));
                 });
     }
 
     List<Contact> nearby(Vec3 player, boolean retreating) {
         return contacts.stream().filter(c -> c.distance(player) <= c.radius + (retreating ? 2 : 0)).toList();
+    }
+
+    List<Contact> interceptions(Vec3 at,Vec3 heading) {
+        if (heading.lengthSqr()<0.1) return List.of();
+        return contacts.stream().filter(c -> !c.explosive && !c.ranged && c.distance(at)<=11
+                && MeleeBypass.threatens(c,at,heading)).toList();
     }
 
     void clear() {
@@ -107,6 +123,16 @@ final class Threats {
 
     void clearContacts() {
         contacts.clear();
+    }
+
+    boolean unsafeShortcut(Vec3 player,BlockPos pos) {
+        if (contacts.isEmpty()) return false;
+        var point=Vec3.atBottomCenterOf(pos);
+        for (var c:contacts) {
+            double limit=c.explosive || c.ranged ? c.radius : 3.5;
+            if (c.distance(point)<Math.min(limit,c.distance(player)-0.1)) return true;
+        }
+        return false;
     }
 
     int count() {
@@ -154,7 +180,10 @@ final class Threats {
             }
             Vec3 point = Vec3.atBottomCenterOf(p);
             for (Contact c : contacts) {
-                if (c.distance(point) < c.radius && c.distance(point) < c.distance(ctx.player().position())) return p;
+                // Soft avoidance belongs to the search cost. Repeated cancellation here previously
+                // invalidated the safe lateral route while its owner was still turning towards it.
+                double limit=c.explosive || c.ranged ? c.radius : 3.5;
+                if (c.distance(point)<limit && c.distance(point)<c.distance(ctx.player().position())) return p;
             }
         }
         return null;

@@ -59,6 +59,10 @@ public final class BlockBreakHelper {
     }
 
     public void tick(boolean isLeftClick, BlockPos expected) {
+        if (isLeftClick && !ctx.player().isCreative() && ToolSet.protectedTool(ctx.player().getMainHandItem())) {
+            if (wasHitting) stopBreakingBlock();
+            return;
+        }
         if (!isLeftClick) {
             if (wasHitting) stopBreakingBlock();
             held = false;

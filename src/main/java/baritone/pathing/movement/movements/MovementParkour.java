@@ -18,6 +18,7 @@
 package baritone.pathing.movement.movements;
 
 import baritone.Baritone;
+import baritone.pathing.path.MotionForecast;
 import baritone.api.IBaritone;
 import baritone.api.pathing.movement.MovementStatus;
 import baritone.api.utils.BetterBlockPos;
@@ -294,6 +295,12 @@ public class MovementParkour extends Movement {
                     }
                 }
 
+                if (ctx.player().onGround() && MovementHelper.canWalkOn(ctx,dest.below())
+                        && !MotionForecast.landing(ctx,dest,dist>=4 || ascend)) {
+                    // Never commit to a launch which would miss the landing or hit the ceiling.
+                    return state.setInput(Input.MOVE_FORWARD,false).setInput(Input.SPRINT,false)
+                            .setStatus(MovementStatus.UNREACHABLE);
+                }
                 state.setInput(Input.JUMP, true);
             } else if (!ctx.playerFeet().equals(dest.relative(direction, -1))) {
                 state.setInput(Input.SPRINT, false);

@@ -29,41 +29,21 @@ public class PlayerMovementInput extends ClientInput {
         this.handler = handler;
     }
 
+    static Vec2 direction(boolean up, boolean down, boolean left, boolean right) {
+        // KeyboardInput produces a unit vector. LocalPlayer applies sneak/item slowdown later.
+        return new Vec2((left ? 1 : 0) - (right ? 1 : 0),
+                (up ? 1 : 0) - (down ? 1 : 0)).normalized();
+    }
+
     @Override
     public void tick() {
-        float leftImpulse = 0.0F;
-        float forwardImpulse = 0.0F;
-        boolean jumping = handler.isInputForcedDown(Input.JUMP); // oppa gangnam style
-
         boolean up = handler.isInputForcedDown(Input.MOVE_FORWARD);
-        if (up) {
-            forwardImpulse++;
-        }
-
         boolean down = handler.isInputForcedDown(Input.MOVE_BACK);
-        if (down) {
-            forwardImpulse--;
-        }
-
         boolean left = handler.isInputForcedDown(Input.MOVE_LEFT);
-        if (left) {
-            leftImpulse++;
-        }
-
         boolean right = handler.isInputForcedDown(Input.MOVE_RIGHT);
-        if (right) {
-            leftImpulse--;
-        }
-
-        boolean sneaking = handler.isInputForcedDown(Input.SNEAK);
-        if (sneaking) {
-            leftImpulse *= 0.3D;
-            forwardImpulse *= 0.3D;
-        }
-        this.moveVector = new Vec2(leftImpulse, forwardImpulse);
-
-        boolean sprinting = handler.isInputForcedDown(Input.SPRINT);
-
-        this.keyPresses = new net.minecraft.world.entity.player.Input(up, down, left, right, jumping, sneaking, sprinting);
+        this.moveVector = direction(up, down, left, right);
+        this.keyPresses = new net.minecraft.world.entity.player.Input(up, down, left, right,
+                handler.isInputForcedDown(Input.JUMP), handler.isInputForcedDown(Input.SNEAK),
+                handler.isInputForcedDown(Input.SPRINT));
     }
 }
